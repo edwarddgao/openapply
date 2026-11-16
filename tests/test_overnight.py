@@ -158,6 +158,20 @@ class OvernightHelpersTest(unittest.TestCase):
             self.assertEqual([note['used_date'] for note in run.summary['source_fallbacks']], ['2026-10-16'])
             self.assertIsNone(good_previous_partition(repo / 'data', 'workday', '2026-10-16'))
 
+    def test_run_command_kills_a_hung_optional_stage(self):
+        # 2026-11-14: the Gmail IMAP check hung for 2.5 days and blocked later nights.
+        with tempfile.TemporaryDirectory() as directory:
+            run = SimpleNamespace(repo=Path(directory), env=None, summary={'stages': []},
+                                  save_summary=lambda: None, last_return_code=None)
+            with tempfile.TemporaryFile('w+') as log:
+                OvernightRun.run_command(
+                    run, 'hang', ['/bin/sleep', '30'], log,
+                    capture=True, optional=True, timeout=1,
+                )
+                log.seek(0)
+                self.assertIn('timed out after 1s', log.read())
+            self.assertEqual(run.summary['stages'][0]['status'], 'degraded')
+
 
 if __name__ == '__main__':
     unittest.main()

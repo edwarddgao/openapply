@@ -316,6 +316,7 @@ class OvernightRun:
         capture: bool = False,
         allowed_codes: tuple[int, ...] = (),
         optional: bool = False,
+        timeout: float | None = None,
     ) -> str:
         global CURRENT_CHILD
         if STOP_REQUESTED:
@@ -339,7 +340,12 @@ class OvernightRun:
         CURRENT_CHILD = child
         output = ''
         try:
-            captured, _ = child.communicate()
+            try:
+                captured, _ = child.communicate(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                os.killpg(child.pid, signal.SIGKILL)
+                captured, _ = child.communicate()
+                log.write(f'\n{stage} timed out after {timeout:.0f}s; killed\n')
             output = captured or ''
             if output:
                 log.write(output)
@@ -455,7 +461,7 @@ class OvernightRun:
         try:
             probe = self.run_command(
                 'verify Gmail IMAP access', gmail_check_command(self.repo), log,
-                capture=True, optional=True,
+                capture=True, optional=True, timeout=180,
             )
             parsed = parse_json_object(probe)
             gmail['available'] = bool(parsed.get('available'))

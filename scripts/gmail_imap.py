@@ -38,6 +38,9 @@ KEYCHAIN_SERVICE = 'openapply-gmail-imap'
 ENV_FALLBACK = 'OPENAPPLY_GMAIL_APP_PASSWORD'
 IMAP_HOST = 'imap.gmail.com'
 IMAP_PORT = 993
+# Per-socket-operation limit. Without it a stalled connection blocks forever:
+# the 2026-11-14 run sat in `check` for 2.5 days and no later night started.
+IMAP_TIMEOUT_SECONDS = 60
 # All Mail rather than INBOX: a filter or an archive sweep must not hide a code.
 MAILBOX = '"[Gmail]/All Mail"'
 GREENHOUSE_SENDERS = ('no-reply@us.greenhouse-mail.io', 'no-reply@eu.greenhouse-mail.io')
@@ -90,7 +93,7 @@ def profile_address() -> str:
 
 def connect(address: str) -> imaplib.IMAP4_SSL:
     try:
-        client = imaplib.IMAP4_SSL(IMAP_HOST, IMAP_PORT)
+        client = imaplib.IMAP4_SSL(IMAP_HOST, IMAP_PORT, timeout=IMAP_TIMEOUT_SECONDS)
     except OSError as exc:
         raise RuntimeError(f'cannot reach {IMAP_HOST}: {exc}') from exc
     try:
