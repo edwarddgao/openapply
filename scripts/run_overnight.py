@@ -572,6 +572,8 @@ class OvernightRun:
             command.append('--no-gmail')
         # Recover yesterday's transient Ashby spam flags (87% submit on a later-day retry).
         command.append('--retry-spam')
+        # Workday roles lost to an account email that never came; a later night usually signs in.
+        command.append('--retry-workday-link')
         command.extend(['--source-cap', self.args.source_cap])
         if self.stop_at:
             command.extend(['--stop-at', self.stop_at.isoformat()])

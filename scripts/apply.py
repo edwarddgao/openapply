@@ -41,6 +41,7 @@ DEFAULT_APPLICATION_POLICY = Path(os.environ.get('OPENAPPLY_APPLICATION_POLICY',
 DEFAULT_OUTPUT_DIR = Path(os.environ.get('OPENAPPLY_CODEX_OUTPUT_DIR', REPO_ROOT / 'applications/codex-subagent-logs'))
 DEFAULT_STATUS_PATH = Path('applications/status.jsonl')
 SKIP_STATUSES = {'submitted', 'blocked', 'needs_input'}
+WORKDAY_LINK_MISSING_RE = re.compile(r'workday_email_link_missing')
 DEFAULT_CHROME_BINARY = os.environ.get(
     'OPENAPPLY_CHROME_BINARY',
     '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
@@ -169,10 +170,14 @@ def load_statuses(path: Path) -> dict[str, dict[str, Any]]:
         role_id = item.get('id')
         if role_id:
             spam_count = statuses.get(role_id, {}).get('_spam_attempts', 0)
+            link_count = statuses.get(role_id, {}).get('_workday_link_attempts', 0)
             statuses[role_id] = item
             if re.search(r'(?i)spam', str(item.get('detail', ''))):
                 spam_count += 1
+            if WORKDAY_LINK_MISSING_RE.search(str(item.get('detail', ''))):
+                link_count += 1
             item['_spam_attempts'] = spam_count
+            item['_workday_link_attempts'] = link_count
             if item.get('status') == 'submitted':
                 ever_submitted.add(role_id)
     # Flag roles we've EVER submitted so selected_rows never re-applies, even if a
@@ -824,6 +829,9 @@ SPAM_RETRY_MAX_ATTEMPTS = 3
 # pairs): same-day 39%, next-day 56%, 2-7d ~55-60%, 8d+ 80%. The flag reputation
 # decays over about a week, so wait it out.
 SPAM_RETRY_COOLDOWN_DAYS = 7
+# A Workday role stops being retried after this many attempts that ended without
+# the account activation / password-reset email.
+WORKDAY_LINK_RETRY_MAX_ATTEMPTS = 3
 
 
 def today_utc() -> str:
@@ -842,6 +850,24 @@ def spam_retry_ready(previous: dict[str, Any]) -> bool:
     except ValueError:
         return False
     return (datetime.now(timezone.utc) - last).days >= SPAM_RETRY_COOLDOWN_DAYS
+
+
+def workday_link_retry_ready(previous: dict[str, Any]) -> bool:
+    """A Workday role whose account email never arrived, last tried on an earlier day.
+
+    Measured 2026-11-10 over 266 such blocks since 2026-10-16: the mail was never
+    in the inbox or Spam (261 of 266), so the lookup was not at fault. The account
+    usually HAD been created, unverified, and a later night's sign-in got through:
+    68 of 197 affected tenants reached the form on a later role. The blocked role
+    itself was never retried, so it stayed lost.
+    """
+    if previous.get('status') != 'blocked':
+        return False
+    if not WORKDAY_LINK_MISSING_RE.search(str(previous.get('detail', ''))):
+        return False
+    if previous.get('_workday_link_attempts', 0) >= WORKDAY_LINK_RETRY_MAX_ATTEMPTS:
+        return False
+    return str(previous.get('updated_at', ''))[:10] < today_utc()
 
 
 def run_agent(row: dict[str, str], index: int, args: argparse.Namespace, snapshot_date: str,
@@ -1094,7 +1120,7 @@ def selected_rows(rows: list[dict[str, str]], statuses: dict[str, dict[str, Any]
         role_id.split(':', 1)[0] for role_id, record in statuses.items()
         if snapshot and record.get('snapshot_date') == snapshot)
     selected: list[dict[str, str]] = []
-    spam_retries: list[dict[str, str]] = []
+    retries: list[dict[str, str]] = []
     # One attempt per (company, title) per run: companies repost the same role under
     # many ids, and a shared hard blocker then burns a slot per clone (rithumliboard
     # 2026-09-04: 8 identical "IT Automation Engineer" postings, all blocked by the
@@ -1128,7 +1154,11 @@ def selected_rows(rows: list[dict[str, str]], statuses: dict[str, dict[str, Any]
                 # 56% next-day), and a retry must never displace a first attempt: on
                 # 2026-08-31 next-day retries filled 40 of 52 slots at a 33% yield
                 # while fresh attempts ran 12/12 clean.
-                spam_retries.append(row)
+                retries.append(row)
+                continue
+            if args.retry_workday_link and workday_link_retry_ready(previous):
+                # Queued behind first attempts for the same reason as spam retries.
+                retries.append(row)
                 continue
             if previous_status in SKIP_STATUSES and previous_status not in retry_statuses:
                 continue
@@ -1139,11 +1169,11 @@ def selected_rows(rows: list[dict[str, str]], statuses: dict[str, dict[str, Any]
         selected.append(row)
         if args.limit and len(selected) >= args.limit:
             break
-    remaining = max(0, args.limit - len(selected)) if args.limit else len(spam_retries)
+    remaining = max(0, args.limit - len(selected)) if args.limit else len(retries)
     tiers = sorted({SOURCE_PRIORITY.get(row_source(row), 1) for row in selected})
     ordered = [row for tier in tiers for row in interleave_companies(
         [r for r in selected if SOURCE_PRIORITY.get(row_source(r), 1) == tier])]
-    return ordered + interleave_companies(spam_retries[:remaining])
+    return ordered + interleave_companies(retries[:remaining])
 
 
 def interleave_companies(rows: list[dict[str, str]]) -> list[dict[str, str]]:
@@ -1193,6 +1223,9 @@ def main() -> None:
                         help='re-attempt Ashby roles whose last attempt was spam-flagged on an '
                              'EARLIER day (max 3 flagged attempts per role); 87%% of flagged '
                              'roles submit successfully on a later-day retry')
+    parser.add_argument('--retry-workday-link', action='store_true',
+                        help='re-attempt Workday roles whose last attempt, on an EARLIER day, '
+                             'ended as workday_email_link_missing (max 3 such attempts per role)')
     parser.add_argument('--prepare-browser', dest='prepare_browser', action='store_true')
     parser.add_argument('--no-prepare-browser', dest='prepare_browser', action='store_false')
     parser.set_defaults(prepare_browser=True)
