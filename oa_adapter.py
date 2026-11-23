@@ -425,9 +425,15 @@ def fetch_workable(slug: str = WORKABLE_FEED_SLUG) -> List[JobPosting]:
     import xml.etree.ElementTree as ET
     from email.utils import parsedate_to_datetime
     out: Dict[str, JobPosting] = {}
-    req = urllib.request.Request(WORKABLE_FEED_URL, headers={'User-Agent': 'openapply/1.0'})
+    import gzip
+    # Since 2026-11-23 the feed returns 403 "compressed download required" unless
+    # the client asks for gzip.
+    req = urllib.request.Request(WORKABLE_FEED_URL, headers={'User-Agent': 'openapply/1.0',
+                                                              'Accept-Encoding': 'gzip'})
     with urllib.request.urlopen(req, timeout=300) as resp:
-        for _, el in ET.iterparse(resp):
+        gzipped = 'gzip' in (resp.headers.get('Content-Encoding') or '').lower()
+        stream = gzip.GzipFile(fileobj=resp) if gzipped else resp
+        for _, el in ET.iterparse(stream):
             if el.tag != 'job':
                 continue
             d = {c.tag: (c.text or '').strip() for c in el}
