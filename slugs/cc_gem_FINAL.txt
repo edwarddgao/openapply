@@ -68,10 +68,12 @@ allana
 alleviatehealth-care
 allia-health
 alljoined-com
+allpointscm-com
 alpacahealth-io
 alpharun
 alpine-solutions-group
 alquistrobotics-com
+alt-tex
 altara
 altara-co
 altzero-xyz
@@ -86,6 +88,7 @@ andrenam
 angeles-equity-partners
 annexrisk-com
 ansiblehealth-com
+antareslabs-ai
 antes-ai
 antioch-group
 anysphere
@@ -120,6 +123,7 @@ ascenda-loyalty
 ascendarc
 asepha
 ashler-ai
+askclara-com
 askdialog-com
 askmaestro-com
 asl
@@ -220,6 +224,7 @@ bld-talent
 blend-inc
 bloom-recruiting
 bloomily
+bloomylearning-com
 blue-heron-consulting
 blue-iris
 blue-j
@@ -283,6 +288,7 @@ calibre-report
 callibrity-solutions
 callibrity-solutions-1
 cambrian-ops
+cambrianspace
 camfer-dev
 cams-careers
 candidate-fyi
@@ -329,6 +335,7 @@ chef-robotics
 chiri
 chirocenterone-com
 ciitizen
+cip
 citydetect
 citysage
 civrobotics-com
@@ -362,6 +369,7 @@ cogram
 colemanadvisory-com-au
 collaboratingdocs-com
 collectwise-com
+comade
 commodityai-io
 complete-exec
 compose-ai
@@ -385,6 +393,7 @@ contour-app
 contract-recruiter
 contrario-ai
 converge
+copper-team
 cordura-labs-inc
 coreranger-com
 coreweave
@@ -393,6 +402,7 @@ cornerstone-search
 costa-security
 coupa-software-inc-ats-1
 covariance-ai
+cover
 coverwatch
 cox-exponential
 crabi-robotics-com
@@ -472,6 +482,7 @@ doowii
 dotconnect-llc
 dragme
 dragonfly-careers
+dragonfly-operating-partners
 dropback
 dropbox-ats
 dry-ground-ai
@@ -546,6 +557,7 @@ extracortex-com
 extraordinary
 ezraailabs-tech
 ezyhire-com
+faberlabor-com
 fabric
 fabrichealth
 fancypeople
@@ -570,6 +582,7 @@ fireflies
 fireflies-ats
 firestorm
 firetiger
+firewallaction-org
 firm
 firmbase
 first-round-capital-gem
@@ -581,6 +594,7 @@ fledge
 fleet
 flightcrew
 flint
+flint-corp
 flipsideinnovation-com
 flipturn
 floot
@@ -679,6 +693,7 @@ go-cadre
 goatrecruit-com
 godolife-com
 gofermata-com
+gojiberry-ai
 goldenscript-com
 golf-dev
 golfdaddy-com
@@ -699,6 +714,7 @@ greatexpressions
 greenlite-ai
 greenvalleyjobs
 gridmatic
+gridwrks-com
 grit
 groq
 groundedintelligence-ai
@@ -752,6 +768,7 @@ hito-labs
 holacasa-yc-w23
 homeboost
 honestly
+hopaero-com
 hospitable
 hospitalityrecruiter-com
 howrecruit-io
@@ -818,6 +835,7 @@ jason-sutton
 jayla-careers
 jaylegal-ai
 jetty-careers
+jetzero
 jimerson-birr
 jobma
 jobreel-io
@@ -908,6 +926,7 @@ luca-talent
 lucis-life
 lukecohler-com
 lumalabs-ai
+lumectatalent-com
 luminade-ai
 lumora
 lumovatalent-com
@@ -932,6 +951,7 @@ marble-studio
 mariner
 marlo-today
 marloesconsultinggroup-co-nz
+marqvision
 marty-hr
 mason
 massman-construction-co
@@ -992,12 +1012,14 @@ modular
 momentum
 monark-markets
 mondrio
+mono
 monterey-ai
 monterra-ai
 moosehead-talent
 moovsapp-com
 moraa-co
 moss-ag
+moss-inc
 motion
 moxa
 mph-tech-academy
@@ -1012,6 +1034,7 @@ myprize
 myriad-technology
 myrrsgroup
 myrrsgroupcareers
+myutilities-com
 nabla-bio
 nacelle
 narmi
@@ -1021,9 +1044,11 @@ ncc-2024---test-1
 nccyaytestinggmail-com
 nclusion
 nebula
+nectar
 nerdery
 nerve
 neuratri-com
+neuron
 neuronindustries-com
 neurovrd-com
 nevoya-inc
@@ -1104,6 +1129,7 @@ oxus
 p3technology-io
 paces
 pacificrecruitingstrategies-com
+pact-ai
 pae
 pagebound
 paine-ventures
@@ -1153,8 +1179,10 @@ playground
 plentitude-io
 plenty-search-sandbox
 pling
+pliny-co
 plixai
 pogo-recruiting
+point-quest-education
 pointone-ai
 pointone-com
 polar
@@ -1173,6 +1201,7 @@ praxisiq-ai
 precharm-com
 precision-ai
 precision-door-service
+prescalar
 preset-inc
 primero-ai
 primistalent-com
@@ -1259,12 +1288,14 @@ resultstack-com
 resumatch-io
 retailpath
 retool
+revenue-ai
 reviva
 revolutionparts
 revtalent-co
 rex
 rf-renovo-management-company-llc
 rhodev
+richard-berwick
 ridezum-com
 riften-ai
 riley
@@ -1289,6 +1320,7 @@ roon-care
 rootly
 rossibuilders-com
 roundhouse-media
+roundsstaffing-com
 rove
 rovihealth
 rtc-talent
@@ -1321,6 +1353,7 @@ scope-labs
 scorecard-io
 scotty-ai-inc
 scowtt-com
+scuba
 scud-networks
 scyai
 seabound
@@ -1360,6 +1393,7 @@ simplycure
 simpsonranches-com
 sixmo-companies
 skale-talent
+skillbench-com
 skilllab
 skillreveal
 skillsjump
@@ -1401,6 +1435,7 @@ spellbrush
 sphere-defense-sa
 sphere-semi
 spherecast-ai
+spinach-io
 spindl-xyz
 spirl-talent
 splashventures-com
@@ -1501,6 +1536,8 @@ testbox
 testbox-buffer
 testbox-buffer1
 testbox-buffer2
+testbox-buffer4
+testbox-buffer5
 testbox-buffer8
 testbox-buffer9
 testbox-testing
@@ -1631,6 +1668,7 @@ upstream-do
 upstreamhiring-com
 uryclea-com
 uscale-ai
+usdai
 usebeam-co
 useful
 usekaya-com
@@ -1651,6 +1689,7 @@ vantaca
 vantacahoai-sandbox
 vantager
 vantara-ai
+vantora
 varda
 varsity-womens-club
 vault-talent
