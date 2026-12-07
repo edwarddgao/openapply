@@ -65,7 +65,10 @@ abglobal/wd1/privatealliancebernsteincareers
 abrdn/wd3/abrdn
 absa/wd3/absacareers
 absa/wd3/absacareersite
+absa/wd3/barclays_careers
 absa/wd3/nbc_careers
+acaciumgroup/wd3/favorite_external_careers
+acaciumgroup/wd3/sumo_external_careers
 academicpartnerships/wd5/risepoint
 academy/wd1/careers
 academyofartuniversity/wd5/academy_of_art
@@ -127,6 +130,7 @@ acxiomllc/wd5/acxiompol
 acxiomllc/wd5/acxiomuk
 acxiomllc/wd5/acxiomusa
 adams/wd1/asu
+adcorpgroup/wd3/adcorp-careers-south-africa
 adcorpgroup/wd3/preview
 adient/wd3/broadbean_external
 adient/wd3/equest
@@ -5904,6 +5908,7 @@ trojanbattery/wd5/trojan
 troweprice/wd5/troweprice
 troweprice/wd5/trowepricecontingent
 troweprice/wd5/trowepriceinternational
+trsil/wd12/careers
 tru/wd5/tru-jobs
 trueupcompanies/wd1/trueupcompanies_careers
 trugreen/wd1/canadaexternalcareers
@@ -5921,6 +5926,7 @@ trustmark/wd1/healthfitnesscareers
 trwd/wd1/trwdcareers
 ts/wd5/tishmanspeyer
 tsc/wd12/tsc-careers
+tsc/wd12/tsc-careers-ds
 tsc/wd12/tsc-careers-ic
 tsc/wd12/tsc-careers-sb
 tscfl/wd12/tsc_external_career_site
@@ -6214,6 +6220,7 @@ vfc/wd5/vans_careers
 vfc/wd5/vans_corporate_careers
 vfc/wd5/vfc_careers
 vfc/wd5/vfc_usca_invite
+vfdental/wd12/vfd_dental
 vhaca/wd10/champlain
 vhaca/wd10/vha
 vhr-atlantahousing/wd1/external
