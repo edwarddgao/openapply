@@ -38,3 +38,7 @@ node_modules/
 # Local scratch and no-submit dry-run transcripts.
 /tmp/
 applications/dry-run-logs/
+
+# Form screenshots and per-role notes carry applicant data; this repo is public.
+applications/*.png
+applications/*.txt
