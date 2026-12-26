@@ -17,8 +17,8 @@ concurrency:
 jobs:
   refresh:
     runs-on: ubuntu-latest
-    # Full Workday/SmartRecruiters boards took ~3h locally; GitHub allows 6h per job.
-    timeout-minutes: 300
+    # Runs take 2-5h (4h39m on 2026-12-23) plus the retry pass; GitHub allows 6h per job.
+    timeout-minutes: 355
     steps:
       - uses: actions/checkout@v4
 
@@ -33,21 +33,35 @@ jobs:
         id: d
         run: echo "date=$(date -u +%Y-%m-%d)" >> $GITHUB_OUTPUT
 
+      # Remembers boards that have been gone for a week, so they are not fetched daily.
+      - uses: actions/cache@v4
+        with:
+          path: .cache/dead_slugs.json
+          key: dead-slugs-${{ github.run_id }}
+          restore-keys: dead-slugs-
+
       - name: fetch jobs
         # --full-boards keeps every Workday/SmartRecruiters posting rather than the
         # local shortlist's recent role-like subset; see the dataset card.
-        run: python oa_adapter.py --workers 64 --full-boards --out jobs.jsonl
+        run: |
+          mkdir -p .cache
+          python oa_adapter.py --workers 64 --full-boards --out jobs.jsonl \
+            --stats refresh_stats.json --retry-minutes 40 --dead-slugs .cache/dead_slugs.json
 
       - name: convert to parquet
         run: python scripts/jsonl_to_parquet.py jobs.jsonl data --date ${{ steps.d.outputs.date }}
 
       - name: publish to HF
         if: github.event_name != 'workflow_dispatch' || inputs.publish
-        continue-on-error: true
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
           HF_REPO_ID: ${{ vars.HF_REPO_ID || 'edwarddgao/open-apply-jobs' }}
-        run: python scripts/publish_hf.py data --date ${{ steps.d.outputs.date }}
+        run: python scripts/publish_hf.py data --date ${{ steps.d.outputs.date }} --stats refresh_stats.json
+
+      # After publishing: what was fetched still goes out, but the run turns red.
+      - name: check every source arrived
+        if: ${{ !cancelled() }}
+        run: python scripts/check_refresh.py refresh_stats.json
 
       - name: summary
         if: always()

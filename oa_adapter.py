@@ -357,7 +357,7 @@ def fetch_smartrecruiters(slug: str) -> List[JobPosting]:
 
     def recent(p):
         try:
-            return datetime.fromisoformat(p['releasedDate'].replace('Z', '+00:00')).timestamp() >= cutoff
+            return datetime.fromisoformat((p.get('releasedDate') or '').replace('Z', '+00:00')).timestamp() >= cutoff
         except (KeyError, TypeError, ValueError):
             return True
 
@@ -474,12 +474,53 @@ ADAPTERS = {
     'workable':   fetch_workable,
 }
 
+# Errors that mean the board itself is gone, not that the fetch went wrong. Workday
+# answers 422 for a retired career site.
+GONE_STATUS = {404, 410, 422}
+# Rippling answers 403 to everything once it sees too many connections (each tenant also
+# opens 4 detail threads), so it gets its own small pool instead of the shared one.
+SOURCE_WORKERS = {'rippling': 4}
+RETRY_WORKERS = 8
+# A board that has been gone this many runs in a row is only re-checked on every
+# DEAD_RECHECK_EVERY-th run after that.
+DEAD_AFTER = 7
+DEAD_RECHECK_EVERY = 7
+
+def error_kind(err: Exception) -> str:
+    return f'HTTP {err.code}' if isinstance(err, urllib.error.HTTPError) else type(err).__name__
+
+def is_gone(err: Exception) -> bool:
+    return isinstance(err, urllib.error.HTTPError) and err.code in GONE_STATUS
+
 def run_adapter(ats: str, slug: str) -> tuple:
     try:
-        jobs = ADAPTERS[ats](slug)
-        return (ats, slug, jobs, None)
+        return (ats, slug, ADAPTERS[ats](slug), None)
     except Exception as e:
-        return (ats, slug, [], f'{type(e).__name__}: {e}')
+        return (ats, slug, [], e)
+
+def load_dead(path: str) -> Dict[str, int]:
+    """{"ats:slug": consecutive runs the board has been gone}"""
+    try:
+        with open(path) as f:
+            return {k: int(v) for k, v in json.load(f).items()}
+    except (OSError, ValueError, AttributeError):
+        return {}
+
+def skip_dead(misses: int) -> bool:
+    return misses >= DEAD_AFTER and (misses - DEAD_AFTER) % DEAD_RECHECK_EVERY != DEAD_RECHECK_EVERY - 1
+
+def run_tasks(tasks: List[tuple], workers: int):
+    """Yield (ats, slug, jobs, error) as tenants finish, each capped source in its own pool."""
+    pools = {ats: ThreadPoolExecutor(min(n, workers)) for ats, n in SOURCE_WORKERS.items()
+             if any(task[0] == ats for task in tasks)}
+    shared = ThreadPoolExecutor(workers)
+    try:
+        futs = [pools.get(ats, shared).submit(run_adapter, ats, slug) for ats, slug in tasks]
+        for f in as_completed(futs):
+            yield f.result()
+    finally:
+        for pool in [shared, *pools.values()]:
+            pool.shutdown(cancel_futures=True)
 
 def main():
     ap = argparse.ArgumentParser()
@@ -493,10 +534,22 @@ def main():
     ap.add_argument('--full-boards', action='store_true',
                     help='keep every Workday/SmartRecruiters posting (for the published dataset); '
                          'details only for postings from the last FULL_BOARDS_DETAIL_DAYS days')
+    ap.add_argument('--retry-minutes', type=float, default=20,
+                    help='time budget for a second, slower pass over tenants that failed for a '
+                         'reason other than a missing board (0 disables)')
+    ap.add_argument('--dead-slugs', default='',
+                    help='JSON file counting runs each board has been gone; long-gone boards are '
+                         f're-checked every {DEAD_RECHECK_EVERY} runs instead of every run')
     args = ap.parse_args()
     global FULL_BOARDS
     FULL_BOARDS = args.full_boards
 
+    dead = load_dead(args.dead_slugs) if args.dead_slugs else {}
+    by_ats: Dict[str, Dict[str, Any]] = {}
+    def stat(ats: str) -> Dict[str, Any]:
+        # tenants_err covers every failure; tenants_gone is the part of it that is a missing board.
+        return by_ats.setdefault(ats, {'tenants_ok': 0, 'tenants_err': 0, 'tenants_gone': 0,
+                                       'tenants_skipped_dead': 0, 'jobs': 0, 'errors': {}})
     tasks = []
     for ats in args.ats.split(','):
         if ats == 'workable':  # one feed download, not one task per board
@@ -507,36 +560,73 @@ def main():
         except FileNotFoundError:
             print(f'WARN: no slug file for {ats} at {path}', file=sys.stderr); continue
         if args.limit: slugs = slugs[:args.limit]
-        for s in slugs: tasks.append((ats, s))
+        for s in slugs:
+            key = f'{ats}:{s}'
+            if skip_dead(dead.get(key, 0)):
+                dead[key] += 1; stat(ats)['tenants_skipped_dead'] += 1
+            else:
+                tasks.append((ats, s))
     # Longest jobs first: Workday and Rippling tenants each need many detail calls, and
     # queued last they left the pool idling on a long tail (2h fetch, 2026-09-23).
     slow_first = {'workday': 0, 'rippling': 1, 'smartrecruiters': 2}
     tasks.sort(key=lambda task: slow_first.get(task[0], 3))
 
     print(f'tasks: {len(tasks)} total, workers={args.workers}', file=sys.stderr)
-    ok = err = jobs_total = 0
-    by_ats = {}
-    with open(args.out, 'w') as out_f, ThreadPoolExecutor(args.workers) as ex:
-        futs = [ex.submit(run_adapter, ats, slug) for ats, slug in tasks]
-        for i, f in enumerate(as_completed(futs), 1):
-            ats, slug, jobs, err_msg = f.result()
-            by_ats.setdefault(ats, {'tenants_ok':0, 'tenants_err':0, 'jobs':0})
-            if err_msg:
-                err += 1; by_ats[ats]['tenants_err'] += 1
-                if by_ats[ats]['tenants_err'] <= 10: print(f'  ERR {ats}:{slug} → {err_msg}', file=sys.stderr)
-            else:
-                ok += 1; by_ats[ats]['tenants_ok'] += 1
-                for jp in jobs:
-                    out_f.write(json.dumps(asdict(jp)) + '\n')
-                    jobs_total += 1
-                    by_ats[ats]['jobs'] += 1
-            if i % 50 == 0 or i == len(tasks):
-                print(f'  progress {i}/{len(tasks)} ok={ok} err={err} jobs={jobs_total}', file=sys.stderr)
+    failed: Dict[tuple, Exception] = {}
+    jobs_total = 0
+    with open(args.out, 'w') as out_f:
+        def keep(ats: str, jobs: List[JobPosting]) -> None:
+            nonlocal jobs_total
+            stat(ats)['tenants_ok'] += 1
+            for jp in jobs:
+                out_f.write(json.dumps(asdict(jp)) + '\n')
+            jobs_total += len(jobs); stat(ats)['jobs'] += len(jobs)
 
-    print(f'\nDONE: {ok} tenants ok, {err} tenants err, {jobs_total} jobs written to {args.out}')
-    print(f'{"ATS":<16}{"ok":>6}{"err":>6}{"jobs":>10}')
+        shown: Dict[str, int] = {}
+        for i, (ats, slug, jobs, err) in enumerate(run_tasks(tasks, args.workers), 1):
+            if err is None:
+                keep(ats, jobs)
+            else:
+                failed[(ats, slug)] = err
+                shown[ats] = shown.get(ats, 0) + 1
+                if shown[ats] <= 10: print(f'  ERR {ats}:{slug} → {type(err).__name__}: {err}', file=sys.stderr)
+            if i % 50 == 0 or i == len(tasks):
+                print(f'  progress {i}/{len(tasks)} ok={i - len(failed)} err={len(failed)} jobs={jobs_total}', file=sys.stderr)
+
+        # A 403 is a refusal, not a hiccup, so it is not retried.
+        retry = [task for task, err in failed.items() if not is_gone(err) and error_kind(err) != 'HTTP 403']
+        if retry and args.retry_minutes > 0:
+            print(f'retry pass: {len(retry)} tenants, up to {args.retry_minutes:g} min', file=sys.stderr)
+            deadline, recovered = time.monotonic() + args.retry_minutes * 60, 0
+            chunk = RETRY_WORKERS * 4
+            for start in range(0, len(retry), chunk):
+                if time.monotonic() > deadline: break
+                for ats, slug, jobs, err in run_tasks(retry[start:start + chunk], RETRY_WORKERS):
+                    if err is None:
+                        keep(ats, jobs); del failed[(ats, slug)]; recovered += 1
+                    else:
+                        failed[(ats, slug)] = err
+            print(f'retry pass: recovered {recovered}', file=sys.stderr)
+
+    for (ats, _slug), err in failed.items():
+        s = stat(ats)
+        s['tenants_err'] += 1; s['tenants_gone'] += is_gone(err)
+        s['errors'][error_kind(err)] = s['errors'].get(error_kind(err), 0) + 1
+    if args.dead_slugs:
+        for ats, slug in tasks:
+            key, err = f'{ats}:{slug}', failed.get((ats, slug))
+            if err is None: dead.pop(key, None)
+            elif is_gone(err): dead[key] = dead.get(key, 0) + 1
+        with open(args.dead_slugs, 'w') as f:
+            json.dump(dead, f, indent=0, sort_keys=True)
+
+    ok = sum(s['tenants_ok'] for s in by_ats.values())
+    print(f'\nDONE: {ok} tenants ok, {len(failed)} tenants err, {jobs_total} jobs written to {args.out}')
+    print(f'{"ATS":<16}{"ok":>6}{"err":>6}{"gone":>6}{"skip":>6}{"jobs":>10}  errors')
     for ats, s in by_ats.items():
-        print(f'{ats:<16}{s["tenants_ok"]:>6}{s["tenants_err"]:>6}{s["jobs"]:>10}')
+        kinds = ', '.join(f'{k} x{n}' for k, n in sorted(s['errors'].items(), key=lambda kv: -kv[1])[:5])
+        print(f'{ats:<16}{s["tenants_ok"]:>6}{s["tenants_err"]:>6}{s["tenants_gone"]:>6}'
+              f'{s["tenants_skipped_dead"]:>6}{s["jobs"]:>10}  {kinds}')
     if args.stats:
         with open(args.stats, 'w') as f:
             json.dump(by_ats, f, indent=2, sort_keys=True)
