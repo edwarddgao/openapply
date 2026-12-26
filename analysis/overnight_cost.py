@@ -24,7 +24,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-TRANSCRIPTS = Path.home() / '.claude' / 'projects' / ('-' + str(REPO).strip('/').replace('/', '-'))
+PROJECTS = Path.home() / '.claude' / 'projects'
+TRANSCRIPTS = PROJECTS / ('-' + str(REPO).strip('/').replace('/', '-'))
+# Sandboxed role agents run in ~/.openapply/roles/slot-N, so each slot has its own folder.
+SLOT_TRANSCRIPTS = re.sub(r'[^A-Za-z0-9]', '-', str(Path.home() / '.openapply' / 'roles' / 'slot-')) + '*'
 LEDGER = REPO / 'applications' / 'status.jsonl'
 OVERNIGHT = REPO / 'applications' / 'overnight'
 
@@ -184,7 +187,7 @@ def sessions_in(start: datetime, end: datetime | None) -> list[dict]:
     if not TRANSCRIPTS.is_dir():
         sys.exit(f'transcript dir missing: {TRANSCRIPTS}')
     lo = start.timestamp() - 60
-    for path in TRANSCRIPTS.glob('*.jsonl'):
+    for path in [*TRANSCRIPTS.glob('*.jsonl'), *PROJECTS.glob(f'{SLOT_TRANSCRIPTS}/*.jsonl')]:
         if path.stat().st_mtime < lo:
             continue
         s = load_session(path)

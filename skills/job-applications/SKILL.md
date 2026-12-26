@@ -10,7 +10,8 @@ Pragmatic workflow for applying to jobs on behalf of a user through ATS forms.
 ## Required Tools
 
 - Use the `agent-browser` CLI for application pages (the launcher prepares the session).
-- Use the `gws` CLI for Gmail when verification-code emails are needed, and only to retrieve application verification/security codes or user-requested application emails.
+- Use `python3 scripts/gmail_imap.py` when a verification-code or account email is needed, and only for this role's code or link.
+- Launcher runs are sandboxed: there is no direct network (`curl` fails), and only files in the current folder are readable. If a command answers `refused by the launcher`, it is not allowed for role agents; do not look for a way around it. Save screenshots with a plain name such as `shot.png`.
 
 ## Operating Principles
 
