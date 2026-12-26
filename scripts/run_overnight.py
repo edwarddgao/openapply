@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import fcntl
+import gzip
 import json
 import os
 import re
@@ -63,6 +64,7 @@ SLUG_REMOTE_REF = 'origin/main'
 # 5,650 tenants, the shortlist kept 23 of ~1,290 Workday roles, and the night ran
 # out of work at 04:57.
 SOURCE_FAILURE_RATIO = 0.5
+LEDGER_BACKUPS = Path.home() / 'Library' / 'Application Support' / 'openapply' / 'ledger-backups'
 QUIET_OUTCOMES = ('completed', 'dry_run_passed', 'refresh_only_completed', 'skipped_already_running')
 CURRENT_CHILD: subprocess.Popen[str] | None = None
 STOP_REQUESTED = False
@@ -137,6 +139,28 @@ def parse_json_object(text: str) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise ValueError('command did not return a JSON object')
     return value
+
+
+def back_up_ledger(ledger: Path, folder: Path, stamp: str, keep: int = 30) -> Path | None:
+    """Compressed, verified copy of the ledger outside the repo; keeps the newest `keep`.
+
+    The ledger is the only record of what was applied to, and git ignores it.
+    """
+    if not ledger.exists():
+        return None
+    folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+    content = ledger.read_bytes()
+    target = folder / f'status-{stamp}.jsonl.gz'
+    temporary = target.with_suffix('.tmp')
+    temporary.write_bytes(gzip.compress(content))
+    temporary.chmod(0o600)
+    if gzip.decompress(temporary.read_bytes()) != content:
+        temporary.unlink()
+        raise OSError(f'ledger backup did not verify: {target}')
+    temporary.replace(target)
+    for old in sorted(folder.glob('status-*T*Z.jsonl.gz'))[:-keep]:
+        old.unlink()
+    return target
 
 
 def has_apply_process(process_listing: str) -> bool:
@@ -414,6 +438,25 @@ class OvernightRun:
         if probe.returncode != 0 and is_auth_failure(output):
             raise RuntimeError(f'claude CLI is not logged in ({output[:200]}); run `claude /login`')
 
+    def back_up(self, log: IO[str]) -> None:
+        try:
+            target = back_up_ledger(self.ledger, LEDGER_BACKUPS, self.run_dir.name.removeprefix('run='))
+            log.write(f'ledger backup: {target}\n')
+        except OSError as exc:
+            self.summary['ledger_backup_error'] = str(exc)
+            log.write(f'ledger backup failed: {exc}\n')
+
+    def track_replies(self, log: IO[str]) -> None:
+        """Refresh applications/replies.jsonl; a failure here never affects the run."""
+        try:
+            self.run_command(
+                'match recruiter replies',
+                [sys.executable, str(self.repo / 'scripts' / 'replies.py'), '--days', '14'],
+                log, optional=True, timeout=600,
+            )
+        except (OSError, InterruptedError) as exc:
+            log.write(f'reply tracking skipped: {exc}\n')
+
     def sync_slugs(self, log: IO[str]) -> None:
         """Merge tenant slugs from origin/main before the nightly scrape.
 
@@ -510,12 +553,14 @@ class OvernightRun:
         data = self.repo / 'data'
         fallbacks = []
         for source, counts in sorted(stats.items()):
-            total = counts.get('tenants_ok', 0) + counts.get('tenants_err', 0)
-            if not total or counts.get('tenants_err', 0) / total <= SOURCE_FAILURE_RATIO:
+            # Boards that no longer exist are not a failed refresh.
+            errors = counts.get('tenants_err', 0) - counts.get('tenants_gone', 0)
+            total = counts.get('tenants_ok', 0) + errors
+            if not total or errors / total <= SOURCE_FAILURE_RATIO:
                 continue
             previous = good_previous_partition(data, source, self.date)
             note = {'source': source, 'tenants_ok': counts.get('tenants_ok', 0),
-                    'tenants_err': counts.get('tenants_err', 0), 'used_date': None}
+                    'tenants_err': errors, 'used_date': None}
             if previous is not None:
                 target = data / f'date={self.date}' / f'source={source}'
                 shutil.rmtree(target, ignore_errors=True)
@@ -544,6 +589,16 @@ class OvernightRun:
         if outcome == 'completed' and not applications.get('attempted'):
             problems.append('run completed but submitted nothing '
                             f"({applications.get('eligible', 0)} eligible)")
+        jev = (self.summary.get('shortlist') or {}).get('jev') or {}
+        if jev.get('error') or (jev.get('candidates') and jev.get('failed') == jev['candidates']):
+            problems.append(f"Jev scoring is down ({jev.get('error') or jev.get('first_error') or 'no detail'})")
+        if self.summary.get('ledger_backup_error'):
+            problems.append(f"ledger backup failed: {self.summary['ledger_backup_error']}")
+        # The other silent failure: every agent runs and none succeeds (a sandbox, CLI or
+        # browser change that breaks them all).
+        attempted = applications.get('attempted') or 0
+        if attempted >= 10 and not (applications.get('status_counts') or {}).get('submitted'):
+            problems.append(f'{attempted} roles attempted, none submitted')
         for note in self.summary.get('source_fallbacks') or []:
             problems.append(f"{note['source']} refresh failed for {note['tenants_err']} tenants; "
                             f"used {note['used_date'] or 'no'} snapshot")
@@ -621,11 +676,13 @@ class OvernightRun:
                     self.summary['outcome'] = 'dry_run_passed'
                     return 0
 
+                self.back_up(log)
                 self.sync_slugs(log)
                 self.run_command(
                     'refresh public ATS data',
                     [sys.executable, str(self.repo / 'oa_adapter.py'), '--workers', str(self.args.workers), '--out', 'jobs.jsonl',
-                     '--stats', str(self.run_dir / 'refresh_stats.json')],
+                     '--stats', str(self.run_dir / 'refresh_stats.json'),
+                     '--dead-slugs', str(self.repo / '.cache' / 'dead_slugs.json')],
                     log,
                 )
                 self.run_command(
@@ -710,6 +767,8 @@ class OvernightRun:
                     'quota_exhausted': self.last_return_code == QUOTA_EXIT_CODE,
                 }
                 self.summary['outcome'] = 'completed'
+                if self.summary['gmail']['available']:
+                    self.track_replies(log)
                 return 0
             except Exception as exc:
                 self.summary['outcome'] = 'failed'

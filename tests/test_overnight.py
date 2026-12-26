@@ -53,8 +53,11 @@ class OvernightHelpersTest(unittest.TestCase):
         self.assertEqual(is_auth_failure('Not logged in'), apply_pipeline.is_auth_failure('Not logged in'))
 
     def test_launch_agent_is_scheduled_and_not_run_at_load(self) -> None:
-        repo = Path(__file__).resolve().parents[1]
-        value = plist(repo, 5, 0, 200)
+        with tempfile.TemporaryDirectory() as directory:  # no .venv in CI or a git worktree
+            python = Path(directory) / '.venv' / 'bin' / 'python'
+            python.parent.mkdir(parents=True)
+            python.touch()
+            value = plist(Path(directory), 5, 0, 200)
         self.assertEqual(value['Label'], LABEL)
         self.assertEqual(value['StartCalendarInterval'], {'Hour': 5, 'Minute': 0})
         self.assertFalse(value['RunAtLoad'])

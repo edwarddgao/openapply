@@ -84,7 +84,7 @@ class JevScreenTest(unittest.TestCase):
         self.assertEqual(rows[1]['jev_confidence'], '0.600')
         self.assertNotIn('jev_seniority', rows[3])
         self.assertEqual(stats, {'mode': 'enforce', 'threshold': 0.9, 'candidates': 3, 'scored': 2,
-                                 'failed': 1, 'would_move': 1, 'moved': 1})
+                                 'failed': 1, 'would_move': 1, 'moved': 1, 'first_error': 'RuntimeError: boom'})
 
     def test_shadow_mode_annotates_without_moving(self) -> None:
         rows = [self.row('ambiguous-no-years', 'A')]

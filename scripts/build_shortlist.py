@@ -800,6 +800,7 @@ def jev_screen(kept: list[dict[str, Any]], threshold: float, workers: int, enfor
     for row, result in zip(candidates, results):
         if isinstance(result, Exception):
             stats['failed'] += 1
+            stats.setdefault('first_error', f'{type(result).__name__}: {result}'[:300])
             continue
         stats['scored'] += 1
         row['jev_seniority'] = result['label']
@@ -810,7 +811,7 @@ def jev_screen(kept: list[dict[str, Any]], threshold: float, workers: int, enfor
                 row['remove_reasons'] = 'jev-likely-senior'
                 moved.append(row)
     if stats['failed']:
-        print(f"warning: Jev failed on {stats['failed']} of {len(candidates)} rows; they were kept", file=sys.stderr)
+        print(f"warning: Jev failed on {stats['failed']} of {len(candidates)} rows; they were kept. First error: {stats['first_error']}", file=sys.stderr)
     stats['moved'] = len(moved)
     return moved, stats
 
