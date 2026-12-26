@@ -3,7 +3,7 @@
 An open dataset of active job postings, refreshed daily from public ATS APIs.
 
 - **Dataset:** https://huggingface.co/datasets/edwarddgao/open-apply-jobs (see HF for current row counts)
-- **Sources:** Greenhouse, Lever, Ashby
+- **Sources:** Greenhouse, Lever, Ashby, Rippling, Gem, Workday, SmartRecruiters, Workable
 - **Refresh:** raw dataset daily at 06:00 UTC via GitHub Actions
 
 ## Demo
@@ -30,7 +30,7 @@ slugs/cc_{ats}_FINAL.txt  →  oa_adapter.py  →  jobs.jsonl
                                huggingface.co/datasets/...
 ```
 
-1. **Adapters** fan out across ~12k tenant slugs via `ThreadPoolExecutor`, hitting the public JSON endpoint for each ATS.
+1. **Adapters** fan out across ~30k tenant slugs via `ThreadPoolExecutor`, hitting the public JSON endpoint for each ATS.
 2. **Conversion** groups records into Hive-partitioned Parquet (`date=/source=`) via `pq.write_to_dataset`.
 3. **Publish** uploads the day's partition folder to HuggingFace Datasets, preserving previous days as a time-series.
 
@@ -41,8 +41,16 @@ slugs/cc_{ats}_FINAL.txt  →  oa_adapter.py  →  jobs.jsonl
 | Greenhouse | `https://boards-api.greenhouse.io/v1/boards/{slug}/jobs?content=true` |
 | Lever | `https://api.lever.co/v0/postings/{slug}?mode=json` |
 | Ashby | `https://api.ashbyhq.com/posting-api/job-board/{slug}?includeCompensation=true` |
+| Rippling | `https://ats.rippling.com/api/v2/board/{slug}/jobs` |
+| Gem | `https://api.gem.com/job_board/v0/{slug}/job_posts/` |
+| Workday | `https://{tenant}.{dc}.myworkdayjobs.com/wday/cxs/{tenant}/{site}/jobs` |
+| SmartRecruiters | `https://api.smartrecruiters.com/v1/companies/{slug}/postings` |
+| Workable | `https://www.workable.com/boards/workable.xml` (one feed for every board) |
 
-All three are public, unauthenticated JSON APIs. No ToS violation.
+All are public and need no login. Boards that have been gone for a week are re-checked
+weekly instead of daily. The daily GitHub run publishes whatever it fetched, then fails if any
+source is missing or lost more than 25% of its live tenants (`scripts/check_refresh.py`);
+per-source counts are published next to the data as `stats/date=YYYY-MM-DD.json`.
 
 ## Slug discovery
 
@@ -62,7 +70,7 @@ Records follow a subset of [schema.org JobPosting](https://schema.org/JobPosting
 | Field | Type | Notes |
 |---|---|---|
 | `id` | str | `{source}:{slug}:{native_id}` |
-| `source` | str | `greenhouse` \| `lever` \| `ashby` |
+| `source` | str | `greenhouse` \| `lever` \| `ashby` \| `rippling` \| `gem` \| `workday` \| `smartrecruiters` \| `workable` |
 | `source_slug` | str | tenant slug on that ATS |
 | `title` | str | |
 | `apply_url` | str | canonical apply link |
@@ -102,6 +110,16 @@ duplicates, and writes one end-of-run summary.
 See [docs/overnight-automation.md](docs/overnight-automation.md) for setup,
 pause/resume controls, logs, and failure recovery.
 
+Each role agent runs in a sandbox with no network, no credentials and no view of the home
+folder; see [scripts/agent_sandbox.py](scripts/agent_sandbox.py). To see which sources
+actually lead to interviews, run `python scripts/replies.py --days 90`.
+
+## Tests
+
+```bash
+python -m unittest discover -s tests
+```
+
 ## Load the published data
 
 ```python
@@ -122,5 +140,5 @@ duckdb.sql("""
 
 ## License
 
-- **Code:** MIT
+- **Code:** [MIT](LICENSE)
 - **Data:** Public job postings from public ATS APIs; the underlying listings belong to the companies that posted them. Redistributed as a convenience; use responsibly.

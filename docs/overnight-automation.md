@@ -10,7 +10,7 @@ At 03:00 local time, `com.openapply.overnight`:
 
 1. acquires a non-overlapping run lock;
 2. validates disk space, applicant configuration, Chrome, the `claude` CLI, agent-browser,
-   and the `gws` Gmail refresh token;
+   and Gmail IMAP access (a failure here only skips roles that need an emailed code);
 3. refreshes all public ATS data locally;
 4. converts the UTC day's snapshot to Parquet;
 5. builds the candidate-specific shortlist locally;
@@ -18,7 +18,25 @@ At 03:00 local time, `com.openapply.overnight`:
 7. applies four roles at a time (`--parallel`), each worker in its own profile-backed
    Chrome, until 08:00 (`--stop-at`; no new role after 07:45) or 500 roles; Workday goes last and fills
    whatever time is left; and
-8. writes one end-of-run summary.
+8. matches recruiter mail to the ledger (`applications/replies.jsonl`); and
+9. writes one end-of-run summary.
+
+Before the refresh it also saves a verified, compressed copy of the ledger to
+`~/Library/Application Support/openapply/ledger-backups` (newest 30 kept). That is on the
+same disk, so it covers mistakes, not a lost Mac.
+
+## What a role agent can reach
+
+Employer pages are untrusted, so each agent runs in a per-role folder under
+`~/.openapply/roles` with Claude Code's Bash sandbox on: no network, Keychain, repository,
+Chrome data or other home files. `agent-browser`, `scripts/gmail_imap.py` and
+`scripts/compose_answer.py` in that folder are stand-ins that ask the launcher, which pins the
+browser session, allows only form-filling commands, uploads only the resume, looks up only
+this role's mail, and types the Workday password itself. The Chrome copy cannot open mail,
+code hosting, banking and similar sites (`BLOCKED_BROWSER_HOSTS`). See
+`scripts/agent_sandbox.py`. If a Claude Code update breaks it, roles fail rather than run
+unsandboxed; `apply.py --no-sandbox-agents` is the manual way out. Codex agents
+(`--agent codex`) are not sandboxed.
 
 The application ledger prevents repeats. Anything ever submitted is never
 retried, and current `blocked` or `needs_input` roles are skipped unless an
@@ -32,12 +50,8 @@ operator explicitly requests a retry.
   waking, not during the night; keep an Amphetamine session active if overnight
   timing matters.
 - Chrome's Default profile must remain signed in.
-- `gws auth status` must report `token_valid: true`. Repair it with:
-
-  ```bash
-  gws auth logout
-  gws auth login --readonly --services gmail
-  ```
+- Gmail needs an app password in the login keychain. Check it with
+  `.venv/bin/python scripts/gmail_imap.py check`; the header of that script says how to add one.
 
 - The repository virtualenv must exist at `.venv/`.
 
@@ -101,5 +115,8 @@ After repairing the problem, use `overnightctl.py start`. The ledger makes the
 restart idempotent: already handled roles are skipped.
 
 The runner refuses to start when another pipeline holds its lock, another
-`scripts/apply.py` process is active, fewer than 12 GiB are free, configuration
-JSON is invalid, or Gmail authentication is unhealthy.
+`scripts/apply.py` process is active, fewer than 12 GiB are free, or configuration
+JSON is invalid.
+
+`data/` grows by about 0.4 GB a night. `scripts/prune_data.py` lists old snapshots that are
+safely on Hugging Face, and deletes them with `--delete`.
