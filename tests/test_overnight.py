@@ -1,12 +1,16 @@
 import json
+import re
 import subprocess
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
+from email.message import EmailMessage
+from email.utils import format_datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from scripts.gmail_imap import WORKDAY_LINK_RE
+from scripts.gmail_imap import WORKDAY_LINK_RE, search_workday_links
 from scripts.overnightctl import LABEL, plist
 from scripts.run_overnight import AUTH_FAILURE_PHRASES, OvernightRun, good_previous_partition, has_apply_process, is_auth_failure, jsonl_tail, merge_slug_lines, parse_json_object
 import scripts.apply as apply_pipeline
@@ -133,6 +137,45 @@ class OvernightHelpersTest(unittest.TestCase):
         for link, expected in links.items():
             match = WORKDAY_LINK_RE.search(link)
             self.assertEqual((match.group(1) or match.group(2), match.group(3)), expected)
+
+    def test_workday_links_found_in_all_mail_by_subject_for_any_sender(self) -> None:
+        def mail(sender: str, subject: str, tenant: str, kind: str, token: str, minutes_ago: int) -> bytes:
+            message = EmailMessage()
+            message['From'], message['Subject'] = sender, subject
+            message['Date'] = format_datetime(datetime.now(timezone.utc) - timedelta(minutes=minutes_ago))
+            message.set_content(f'https://{tenant}.wd5.myworkdayjobs.com/Careers/{kind}/{token}/')
+            return message.as_bytes()
+
+        verify, reset = 'Verify your candidate account', 'Reset your password'
+        mails = {
+            b'1': mail('x@otp.workday.com', verify, 'aoins', 'activate', 'stale', 60),
+            b'2': mail('careers@aoins.com', verify, 'aoins', 'activate', 'fresh', 2),
+            b'3': mail('x@otp.workday.com', verify, 'copeland', 'activate', 'other', 1),
+            b'4': mail('careers@group1001.com', reset, 'group1001wd', 'passwordreset', 'reset', 1),
+        }
+        queries = []
+
+        def search(_charset: None, _key: str, query: str) -> tuple:
+            queries.append(query)
+            phrases = [set(p.split()) for p in re.findall(r'subject:\(([^)]*)\)', query)]
+            hits = [uid for uid, raw in mails.items()
+                    if any(p <= set(raw.decode().split('Subject: ')[1].splitlines()[0].lower().split())
+                           for p in phrases)]
+            return 'OK', [b' '.join(hits)]
+
+        client = mock.Mock()
+        client.search.side_effect = search
+        client.fetch.side_effect = lambda uid, _parts: ('OK', [(b'', mails[uid])])
+
+        found = search_workday_links(client, 'aoins', 'activate', 15)
+        self.assertEqual([item['link'].split('/')[-2] for item in found], ['fresh'])
+        found = search_workday_links(client, 'group1001wd', 'passwordreset', 15)
+        self.assertEqual([item['link'].split('/')[-2] for item in found], ['reset'])
+        self.assertEqual(search_workday_links(client, 'kenvue', 'activate', 15), [])
+
+        client.select.assert_called_with('"[Gmail]/All Mail"', readonly=True)
+        for query in queries:
+            self.assertNotRegex(query, r'from:|in:|label:')
 
 
     def test_failed_source_falls_back_to_last_good_snapshot(self) -> None:

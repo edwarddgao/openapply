@@ -474,6 +474,7 @@ STATUS_MARKERS = (
 
 CLI_NOISE_RE = re.compile(
     r"^\s*\[claude-code:|isn't described by this version's model catalog|"
+    r'^\s*Warning: this sign-in (?:ends|expires)\b|'
     r'CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT')
 
 
@@ -484,6 +485,10 @@ def strip_cli_noise(message: str) -> str:
     2.1.291) the CLI prints a "model catalog" warning and an unrecognized_model log
     line ahead of the agent's verdict. parse_status read the warning first and filed
     all nine A/B roles as 'unknown' although every agent had answered.
+
+    2026-12-08: the CLI began printing a "this sign-in ends between ..." warning line
+    ahead of every answer as the login neared expiry. Verdicts without a "<status>:"
+    marker ("Blocked - ...", "Submitted (already applied): ...") became 'unknown'.
     """
     return '\n'.join(line for line in message.splitlines() if not CLI_NOISE_RE.search(line))
 

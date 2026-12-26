@@ -249,12 +249,16 @@ WORKDAY_LINK_RE = re.compile(
     r'/[^\s"\'<>]*?/(activate|passwordreset)/[^\s"\'<>]+'
 )
 
+# Any one of these subjects is enough; the tenant in the link decides the company.
+WORKDAY_SUBJECT_QUERY = ('(subject:(candidate account) OR subject:(verify your candidate account)'
+                         ' OR subject:(reset your password))')
+
 
 def search_workday_links(client: imaplib.IMAP4_SSL, tenant: str, kind: str,
                          within_minutes: int) -> list[dict[str, Any]]:
     days = max(1, (within_minutes + 1439) // 1440)
     client.select(MAILBOX, readonly=True)
-    status, data = client.search(None, 'X-GM-RAW', f'"subject:(candidate account) newer_than:{days}d"')
+    status, data = client.search(None, 'X-GM-RAW', f'"{WORKDAY_SUBJECT_QUERY} newer_than:{days}d"')
     if status != 'OK' or not data or not data[0]:
         return []
     results: list[dict[str, Any]] = []
