@@ -107,7 +107,7 @@ No authentication required for any endpoint. Every URL hit is publicly documente
 
 ## Known limitations
 
-- **Some days are incomplete.** A source can fail or be throttled on a given day, so a job missing from one snapshot has not necessarily closed. In late December 2026 Rippling was missing entirely and most Workday tenants failed. Newer snapshots have per-source fetch counts in `stats/date=YYYY-MM-DD.json`; check them before reading a disappearance as a closed job.
+- **Some days are incomplete.** A source can fail or be throttled on a given day, so a job missing from one snapshot has not necessarily closed. Rippling is missing from 2026-12-18 on, and in late December 2026 most Workday tenants failed each day. Newer snapshots have per-source fetch counts in `stats/date=YYYY-MM-DD.json`; check them before reading a disappearance as a closed job.
 - **Workday/SmartRecruiters descriptions are incremental.** Their list APIs return no description, and fetching one per posting for ~1M postings a day is not feasible. Every open posting is listed daily, but `description_html` (and Workday's `employment_type`, exact `posted_at`) is fetched only for postings from the last 2 days. To get a description, join on `id` to the earliest partition that has it.
 - **Newer sources start mid-history.** Rippling, Gem, Workday, SmartRecruiters and Workable rows appear only in partitions from the day they were added onward; earlier dates cover Greenhouse, Lever and Ashby only.
 - **Workday lists at most 2,000 postings per career site.** The unfiltered list API stops there; the few larger sites are truncated.
