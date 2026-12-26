@@ -124,7 +124,17 @@ class BrokerTest(unittest.TestCase):
         env = agent_sandbox.agent_env(Path('/w'), True)
         self.assertNotIn('SOME_API_KEY', env)
         self.assertEqual(env['OPENAPPLY_WORKDAY_PASSWORD'], PASSWORD_PLACEHOLDER)
-        value = agent_sandbox.settings(Path('/w'), Path('/w/b.sock'))
+        home = self.root / 'home'
+        work = home / '.openapply' / 'roles' / 'slot-1'
+        for folder in ('Documents', '.ssh', '.openapply/roles/slot-1', '.openapply/roles/slot-2', '.openapply/other'):
+            (home / folder).mkdir(parents=True)
+        value = agent_sandbox.settings(work, work / 'b.sock', home=home)
+        denied = value['permissions']['deny']
+        for folder in ('Documents', '.ssh', '.openapply/roles/slot-2', '.openapply/other'):
+            self.assertIn(f'Read(/{home / folder}/**)', denied)
+        for folder in (work, *work.parents):
+            self.assertNotIn(f'Read(/{folder}/**)', denied)
+        self.assertIn(str(home), value['sandbox']['filesystem']['denyRead'])
         self.assertFalse(value['sandbox']['allowUnsandboxedCommands'])
         self.assertTrue(value['sandbox']['failIfUnavailable'])
         self.assertEqual(value['sandbox']['network']['allowedDomains'], [])

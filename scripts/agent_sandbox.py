@@ -128,17 +128,41 @@ def resolver_rules() -> str:
     return ', '.join(f'MAP {host} ~NOTFOUND' for host in BLOCKED_BROWSER_HOSTS)
 
 
-def settings(workdir: Path, sock: Path, browser_binary: str = '') -> dict[str, Any]:
+def settings(workdir: Path, sock: Path, browser_binary: str = '', home: Path | None = None) -> dict[str, Any]:
+    """Claude Code settings for one role.
+
+    permissions.blockReadsOutsideWorkingDirectories would say this in one line, but it also
+    refuses shell commands whose arguments it cannot resolve, such as most
+    `agent-browser --session $S eval "...=>(...)"` calls (2026-12-26). So the same limit is
+    spelled out: OS-level read denials for the shell, Read rules for the Read tool.
+    """
+    home = (home or Path.home()).resolve()
+    # Chrome profile copies (start_cdp_chrome) live in the per-user temp folder.
+    temp = Path(tempfile.gettempdir()).resolve()
     hidden = list(HIDDEN_BINARIES) + ([browser_binary] if browser_binary else [])
+    ours = workdir.resolve()
+    # A deny rule beats any allow rule, so rather than denying home and allowing the work
+    # folder, deny everything beside each folder on the path down to it.
+    private = [temp]
+    for folder in ours.parents:
+        if folder.is_dir() and (folder == home or home in folder.parents):
+            private += [entry for entry in folder.iterdir() if entry != ours and entry not in ours.parents]
     return {
         'autoMemoryEnabled': False,
-        'permissions': {'blockReadsOutsideWorkingDirectories': True, 'allow': ['Bash', 'Read']},
+        'permissions': {
+            'allow': ['Bash', 'Read'],
+            'deny': [rule for path in sorted(set(private)) for rule in (f'Read(/{path})', f'Read(/{path}/**)')],
+        },
         'sandbox': {
             'enabled': True,
             'failIfUnavailable': True,
             'allowUnsandboxedCommands': False,
             'autoAllowBashIfSandboxed': True,
-            'filesystem': {'denyRead': hidden},
+            'filesystem': {
+                'denyRead': [str(home), str(temp), *hidden],
+                # Claude Code sources its shell snapshot before each command.
+                'allowRead': [str(ours), str(home / '.claude' / 'shell-snapshots')],
+            },
             'network': {'strictAllowlist': True, 'allowedDomains': [], 'allowUnixSockets': [str(sock)]},
             'credentials': {'envVars': [
                 {'name': name, 'mode': 'deny'} for name in ('CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY')]},

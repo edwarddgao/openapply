@@ -771,15 +771,15 @@ def build_claude_cmd(args: argparse.Namespace, prompt: str, effort: str = '', mo
     # from ~27.7k to ~11.5k tokens (measured 2026-09-23). Only Bash (agent-browser,
     # IMAP helpers) and Read (skill, profile, policy, resume, screenshots) were used.
     cmd = [
-        'claude', '-p',
+        'claude', '-p', '--dangerously-skip-permissions',
         '--strict-mcp-config', '--disable-slash-commands', '--tools=Bash,Read',
     ]
-    if settings is None:
-        cmd.append('--dangerously-skip-permissions')
-    else:
-        # dontAsk denies whatever the sandbox settings do not allow; no user or project
-        # settings load, so a personal allow rule cannot widen them.
-        cmd.extend(['--permission-mode', 'dontAsk', '--setting-sources', '', '--settings', json.dumps(settings)])
+    if settings is not None:
+        # The OS sandbox in these settings is the limit, so permission prompts are skipped:
+        # dontAsk mode rejected ordinary `agent-browser eval "...=>(...)"` commands
+        # (2026-12-26). Skipping prompts cannot lift the sandbox: unsandboxed retries are off,
+        # the host allowlist is strict, and deny rules apply in every mode. No user or project settings load, so a personal allow rule cannot widen it.
+        cmd.extend(['--setting-sources', '', '--settings', json.dumps(settings)])
     if model or args.model:
         cmd.extend(['--model', model or args.model])
     if effort:
