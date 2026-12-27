@@ -56,7 +56,7 @@ slugs/cc_{ats}_FINAL.txt  →  oa_adapter.py  →  jobs.jsonl
 | TikTok, ByteDance | `/api/v1/public/supplier/search/job/posts` on `api.lifeattiktok.com`, `jobs.bytedance.com` |
 | iCIMS (opt-in, `--ats icims`) | `https://{portal}.icims.com/jobs/search?in_iframe=1` (HTML) |
 
-Workday and Eightfold throttle per client IP, so requests to each share one pace and a time budget
+Workday and Eightfold throttle per client IP, so each has a request rate and a time budget
 (`--paced-minutes`). Boards visited longest ago go first; a board a run does not reach keeps
 its last good rows for up to 5 days (`--carry-over`).
 

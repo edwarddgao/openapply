@@ -42,13 +42,10 @@ class BudgetSpent(Exception):
     """A paced source ran out of its time budget before this request."""
 
 class Pacer:
-    """One request rate for every thread talking to a source that throttles per client IP.
+    """One request rate and time budget for every thread talking to a rate-limited source.
 
-    With 64 workers each backing off alone, Workday kept answering 429 for hours: 4,192 of
-    its 7,023 sites failed on 2026-12-26. Measured 2026-12-27: at 4-5 requests/s some 5-15%
-    of calls still get a stray 429, whatever the tenant, and clear on a later try. So a lone
-    429 only delays its own request; when they are half of the recent answers we are over
-    the limit, so everyone pauses and the rate drops. Successes raise it again slowly.
+    A lone 429 only delays its own request. Once `limit` of the last WINDOW answers were
+    429s, everyone pauses and the rate drops; successes raise it again slowly.
     """
     WINDOW = 20
 
@@ -101,10 +98,11 @@ class Pacer:
             self.paused_at = time.monotonic()
             self.next_at = self.paused_at + self.pause
 
-# Workday refuses GitHub's runners about two calls in three at any speed: pausing at half
-# refused cost 328 pauses and reached 417 boards in 4 hours (2026-12-27). So its pace is
-# steady and it pauses only when practically nothing gets through.
-PACERS = {'workday': Pacer(rate=4, low=2, high=4, limit=19), 'eightfold': Pacer(rate=0.7, low=0.3, high=0.7), 'meta': Pacer(rate=3, high=3)}
+# Workday refuses most calls from GitHub's runners at any speed, so slowing down only loses
+# boards: per minute, pausing at half refused reached 2, a steady 4/s reached 7, and 64
+# unpaced workers had reached 20 (2026-12-27). So this keeps roughly that old volume as a
+# ceiling and never pauses; each refused call still backs off on its own.
+PACERS = {'workday': Pacer(rate=12, low=12, high=12, limit=Pacer.WINDOW + 1), 'eightfold': Pacer(rate=0.7, low=0.3, high=0.7), 'meta': Pacer(rate=3, high=3)}
 
 def pacer_for(url: str) -> Optional[Pacer]:
     parts = urllib.parse.urlsplit(url)
@@ -1005,7 +1003,7 @@ GONE_STATUS = {404, 410, 422}
 # Rippling answers 403 to everything once it sees too many connections (each tenant also
 # opens 4 detail threads), so it gets its own small pool instead of the shared one.
 # Workday's pool only has to keep its Pacer busy; the rest would just queue for a turn.
-SOURCE_WORKERS = {'rippling': 4, 'workday': 48, 'icims': 8, 'eightfold': 8, 'successfactors': 12}
+SOURCE_WORKERS = {'rippling': 4, 'workday': 64, 'icims': 8, 'eightfold': 8, 'successfactors': 12}
 RETRY_WORKERS = 8
 # A board that has been gone this many runs in a row is only re-checked on every
 # DEAD_RECHECK_EVERY-th run after that.
