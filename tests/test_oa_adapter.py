@@ -115,6 +115,13 @@ class RefreshRunTest(unittest.TestCase):
         self.assertEqual((calls.count('gone'), calls.count('refused')), (1, 1))
         self.assertEqual(dead, {'lever:gone': 1})
 
+    def test_failed_boards_release_their_connection(self) -> None:
+        body = io.BytesIO(b'gone')
+        error = urllib.error.HTTPError('u', 404, 'x', {}, body)
+        with mock.patch.dict(oa_adapter.ADAPTERS, {'lever': mock.Mock(side_effect=error)}):
+            self.assertIs(oa_adapter.run_adapter('lever', 'x')[3], error)
+        self.assertTrue(body.closed)
+
     def test_long_gone_boards_are_skipped_then_rechecked(self) -> None:
         adapter = mock.Mock(side_effect=http_error(404))
         stats, _, dead = self.refresh(adapter, {'lever:gone': oa_adapter.DEAD_AFTER})
@@ -161,7 +168,7 @@ class PacerTest(unittest.TestCase):
     def test_stray_429s_do_not_pause_but_a_burst_pauses_once(self) -> None:
         pacer = oa_adapter.Pacer(rate=4, pause=30)
         sent = pacer.wait()
-        for _ in range(pacer.LIMIT - 1): pacer.throttle(sent)
+        for _ in range(pacer.limit - 1): pacer.throttle(sent)
         self.assertEqual((pacer.pauses, pacer.rate), (0, 4))
         self.now += 1
         pacer.throttle(self.now)

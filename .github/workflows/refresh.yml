@@ -9,6 +9,12 @@ on:
         description: 'Upload to Hugging Face (false = dry run to time the fetch)'
         type: boolean
         default: true
+      ats:
+        description: 'Only these sources, comma-separated (for a dry run)'
+        default: ''
+      paced_minutes:
+        description: 'Time budget for each rate-limited source'
+        default: '250'
 
 concurrency:
   group: refresh
@@ -46,11 +52,14 @@ jobs:
       - name: fetch jobs
         # --full-boards keeps every Workday/SmartRecruiters posting rather than the
         # local shortlist's recent role-like subset; see the dataset card.
+        env:
+          ATS: ${{ inputs.ats }}
+          PACED_MINUTES: ${{ inputs.paced_minutes || '250' }}
         run: |
           mkdir -p .cache
           python oa_adapter.py --workers 64 --full-boards --out jobs.jsonl \
             --stats refresh_stats.json --retry-minutes 40 --dead-slugs .cache/dead_slugs.json \
-            --paced-minutes 250 --carry-over .cache/carry_over.jsonl.gz
+            --paced-minutes "$PACED_MINUTES" --carry-over .cache/carry_over.jsonl.gz ${ATS:+--ats "$ATS"}
 
       # Saved here rather than by actions/cache, which skips saving when the run ends red.
       - uses: actions/cache/save@v4

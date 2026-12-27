@@ -4,7 +4,7 @@
 Usage:
   python3 oa_adapter.py --slug-dir slugs --out jobs.jsonl --limit 10
 """
-import argparse, gzip, html, http.client, json, os, random, sys, threading, time, urllib.request, urllib.error, urllib.parse, re
+import argparse, gzip, html, http.client, json, os, random, resource, sys, threading, time, urllib.request, urllib.error, urllib.parse, re
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field, asdict
@@ -36,6 +36,7 @@ class JobPosting:
 
 RETRYABLE_STATUS = {408, 429, 500, 502, 503, 504}
 RATE_LIMIT_RETRIES = 4   # waits 5, 10, 20, 40s
+PACED_RETRIES = 8        # ... then 40s each; a long listing should survive a run of stray 429s
 
 class BudgetSpent(Exception):
     """A paced source ran out of its time budget before this request."""
@@ -49,10 +50,12 @@ class Pacer:
     429 only delays its own request; when they are half of the recent answers we are over
     the limit, so everyone pauses and the rate drops. Successes raise it again slowly.
     """
-    WINDOW, LIMIT = 20, 10   # pause once 10 of the last 20 answers were 429s
+    WINDOW = 20
 
-    def __init__(self, rate: float = 4.0, low: float = 1.0, high: float = 5.0, pause: float = 30.0):
+    def __init__(self, rate: float = 4.0, low: float = 1.0, high: float = 5.0, pause: float = 30.0,
+                 limit: int = 10):
         self.rate, self.low, self.high, self.pause = rate, low, high, pause
+        self.limit = limit   # pause once this many of the last WINDOW answers were 429s
         self.lock = threading.Lock()
         self.next_at = self.paused_at = 0.0
         self.recent: deque = deque(maxlen=self.WINDOW)
@@ -91,14 +94,17 @@ class Pacer:
             if sent_at < self.paused_at:   # sent before the last pause, so already answered for
                 return
             self.recent.append(1)
-            if sum(self.recent) < self.LIMIT:
+            if sum(self.recent) < self.limit:
                 return
             self.recent.clear(); self.pauses += 1
             self.rate = max(self.low, self.rate * 0.7)
             self.paused_at = time.monotonic()
             self.next_at = self.paused_at + self.pause
 
-PACERS = {'workday': Pacer(), 'eightfold': Pacer(rate=0.7, low=0.3, high=0.7), 'meta': Pacer(rate=3, high=3)}
+# Workday refuses GitHub's runners about two calls in three at any speed: pausing at half
+# refused cost 328 pauses and reached 417 boards in 4 hours (2026-12-27). So its pace is
+# steady and it pauses only when practically nothing gets through.
+PACERS = {'workday': Pacer(rate=4, low=2, high=4, limit=19), 'eightfold': Pacer(rate=0.7, low=0.3, high=0.7), 'meta': Pacer(rate=3, high=3)}
 
 def pacer_for(url: str) -> Optional[Pacer]:
     parts = urllib.parse.urlsplit(url)
@@ -109,12 +115,12 @@ def pacer_for(url: str) -> Optional[Pacer]:
     if parts.path.startswith(('/api/pcsx/', '/api/apply/v2/')): return PACERS['eightfold']
     return None
 
-def _retry_wait(err: Exception, attempt: int, retries: int) -> Optional[float]:
+def _retry_wait(err: Exception, attempt: int, retries: int, paced: bool = False) -> Optional[float]:
     """Seconds to sleep before retrying after err, or None to give up."""
     if isinstance(err, urllib.error.HTTPError):
         if err.code not in RETRYABLE_STATUS: return None
         if err.code == 429:
-            return 5 * 2 ** attempt if attempt < RATE_LIMIT_RETRIES else None
+            return min(5 * 2 ** attempt, 40) if attempt < (PACED_RETRIES if paced else RATE_LIMIT_RETRIES) else None
     return 1 + attempt if attempt < retries else None
 
 def http_send(req: urllib.request.Request, timeout: int = TIMEOUT, retries: int = 2) -> bytes:
@@ -128,8 +134,9 @@ def http_send(req: urllib.request.Request, timeout: int = TIMEOUT, retries: int 
             return body
         except (urllib.error.URLError, TimeoutError, ConnectionError, http.client.IncompleteRead) as e:
             if pacer and isinstance(e, urllib.error.HTTPError) and e.code == 429: pacer.throttle(turn)
-            wait = _retry_wait(e, attempt, retries)
+            wait = _retry_wait(e, attempt, retries, paced=pacer is not None)
             if wait is None: raise
+            if isinstance(e, urllib.error.HTTPError): e.close()
             time.sleep(wait); attempt += 1
 
 def http_get(url: str, timeout: int = TIMEOUT, retries: int = 2, accept: str = 'application/json',
@@ -998,7 +1005,7 @@ GONE_STATUS = {404, 410, 422}
 # Rippling answers 403 to everything once it sees too many connections (each tenant also
 # opens 4 detail threads), so it gets its own small pool instead of the shared one.
 # Workday's pool only has to keep its Pacer busy; the rest would just queue for a turn.
-SOURCE_WORKERS = {'rippling': 4, 'workday': 16, 'icims': 8, 'eightfold': 8, 'successfactors': 12}
+SOURCE_WORKERS = {'rippling': 4, 'workday': 48, 'icims': 8, 'eightfold': 8, 'successfactors': 12}
 RETRY_WORKERS = 8
 # A board that has been gone this many runs in a row is only re-checked on every
 # DEAD_RECHECK_EVERY-th run after that.
@@ -1015,6 +1022,9 @@ def run_adapter(ats: str, slug: str) -> tuple:
     try:
         return (ats, slug, ADAPTERS[ats](slug), None)
     except Exception as e:
+        # Failures are kept for the retry pass, and an HTTPError keeps its connection open:
+        # on 2026-12-27 those used up launchd's 256 files and every later lookup failed.
+        if isinstance(e, urllib.error.HTTPError): e.close()
         return (ats, slug, [], e)
 
 # At the pace Workday tolerates, one run cannot reach all ~7k boards. So the boards visited
@@ -1117,6 +1127,8 @@ def main():
                     help=f'gzip file with the last good rows of each board of {", ".join(sorted(CARRY_SOURCES))}; '
                          f'boards that fail or are not reached reuse them for up to {CARRY_MAX_DAYS} days')
     args = ap.parse_args()
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)   # launchd starts jobs with 256
+    if soft < 4096: resource.setrlimit(resource.RLIMIT_NOFILE, (4096 if hard == resource.RLIM_INFINITY else min(4096, hard), hard))
     global FULL_BOARDS
     FULL_BOARDS = args.full_boards
 
