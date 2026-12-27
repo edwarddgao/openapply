@@ -51,7 +51,10 @@ AGGREGATOR_EXCLUDES = ('jobgether',)
 # Tenant slug lists the weekly GitHub harvest (.github/workflows/harvest.yml)
 # commits to origin/main. This checkout never pulled them, so the 2026-08-31
 # refresh (+203 slugs) went unscraped locally for two weeks.
-SLUG_FILES = tuple(f'cc_{ats}_FINAL.txt' for ats in ('greenhouse', 'lever', 'ashby', 'rippling', 'gem', 'workday', 'smartrecruiters'))
+BOARD_SOURCES = ('greenhouse', 'lever', 'ashby', 'rippling', 'gem', 'workday', 'smartrecruiters')
+SLUG_FILES = tuple(f'cc_{ats}_FINAL.txt' for ats in BOARD_SOURCES)
+# Only sources the application agents can fill in. The published dataset has more (Oracle).
+APPLY_SOURCES = (*BOARD_SOURCES, 'workable')
 SLUG_REMOTE_REF = 'origin/main'
 # Gmail reads go through IMAP with a keychain app password (scripts/gmail_imap.py).
 # The old `gws` OAuth path handed out 7-day refresh tokens - the consent screen is
@@ -553,8 +556,8 @@ class OvernightRun:
         data = self.repo / 'data'
         fallbacks = []
         for source, counts in sorted(stats.items()):
-            # Boards that no longer exist are not a failed refresh.
-            errors = counts.get('tenants_err', 0) - counts.get('tenants_gone', 0)
+            # Boards that no longer exist, or kept recent rows, are not a failed refresh.
+            errors = counts.get('tenants_err', 0) - counts.get('tenants_gone', 0) - counts.get('tenants_carried', 0)
             total = counts.get('tenants_ok', 0) + errors
             if not total or errors / total <= SOURCE_FAILURE_RATIO:
                 continue
@@ -681,8 +684,10 @@ class OvernightRun:
                 self.run_command(
                     'refresh public ATS data',
                     [sys.executable, str(self.repo / 'oa_adapter.py'), '--workers', str(self.args.workers), '--out', 'jobs.jsonl',
+                     '--ats', ','.join(APPLY_SOURCES),
                      '--stats', str(self.run_dir / 'refresh_stats.json'),
-                     '--dead-slugs', str(self.repo / '.cache' / 'dead_slugs.json')],
+                     '--dead-slugs', str(self.repo / '.cache' / 'dead_slugs.json'),
+                     '--carry-over', str(self.repo / '.cache' / 'carry_over.jsonl.gz')],
                     log,
                 )
                 self.run_command(

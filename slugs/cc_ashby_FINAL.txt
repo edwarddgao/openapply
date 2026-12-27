@@ -180,6 +180,7 @@ aerovect
 aerovy
 aescape
 aetherflux
+aevius
 afference
 affinity.co
 afterquery
@@ -602,6 +603,7 @@ backoffice
 backpack
 badrobotgames
 bags
+bagsfm
 balorgames
 bankjoy
 bantamcommunications
@@ -797,6 +799,7 @@ brelle
 brellium
 brettonai
 bridge
+bridgeneurotech
 bridgepoint-consulting
 bridger
 brightharbor
@@ -1483,6 +1486,7 @@ duckbill
 duckduckgo
 duet
 duffel
+dulo-technologies
 duna
 dune
 dune-security
@@ -1589,6 +1593,7 @@ endurance-energy
 eneba
 engflow
 engram
+engramme
 enode
 enpal
 ens-labs
@@ -2280,6 +2285,7 @@ honey
 honeybook
 honeydew
 honeyinsurance
+hooglee
 hook
 hookmusic
 hoopla
@@ -2289,6 +2295,7 @@ hopper
 hopper-inference
 horizenlabs
 horizon
+horizon-intelligence-labs
 horizon3ai
 hospitalio
 hostinger
@@ -2428,6 +2435,7 @@ insurgrid
 intangible.ai
 integral
 integral-de
+integrate
 integrationapp
 intelligence
 intelligence-security-laboratories
@@ -2463,9 +2471,11 @@ iridiumc
 iris
 irissoftwaregroup
 ironcladhq
+ironsite
 ironstead
 irreducible
 irregular
+isembard
 isometric
 ispeedtolead
 it
@@ -2630,6 +2640,7 @@ knowunity
 knox-systems
 koahlabs
 kobalt
+kobalt labs
 kodex
 kodif
 kodifly
@@ -2674,6 +2685,7 @@ lai
 lakera.ai
 lambda
 laminar
+laminar-jobs
 lanai
 lance
 lancedb
@@ -2799,6 +2811,7 @@ litellm
 literati
 lithosquare
 litmus
+litmushiring
 liv-golf
 liveflow
 liveitup
@@ -2881,6 +2894,7 @@ m7health
 mach
 mach10usa
 mach9
+machinacognita
 machinery-partner
 machinify
 macquarie-airfinance-careers
@@ -3290,6 +3304,7 @@ nextdata
 nextlinklabs
 nextmatter
 nextpatient
+nexttoken
 nexus-cognitive
 nexus-intelligence
 nexus-marketing
@@ -3354,6 +3369,7 @@ novig
 novita-ai
 novo
 novogaia
+nowadays
 nox-metals
 noya
 noyo
@@ -3412,6 +3428,7 @@ offstream
 oh
 ohr
 oktoberagency
+old-mission-capital
 old-well-labs
 oligo
 olive
@@ -3439,6 +3456,7 @@ onehealth
 oneleet
 onepay
 onepot
+onerobot
 oneschema
 onestock
 onhires
@@ -3473,6 +3491,7 @@ openhomefoundation
 openloophealth
 openlooppartners
 openly
+openmind
 opennote
 openobserve-careers
 openphilanthropy
@@ -3567,6 +3586,7 @@ paireyewear
 pairtu
 palette-media
 palettelabs
+palisade-research
 palladio
 pallon.com
 palmstreet
@@ -3702,6 +3722,7 @@ phasebiolabs
 phia
 phil
 philo
+philolabs
 phinitylabs
 phira-ventures
 phlair
@@ -3781,6 +3802,7 @@ plotlineso
 plotly
 plots
 ployai
+plsn
 plugmotors
 plugpagamentos
 plume-network
@@ -3840,6 +3862,7 @@ posthog
 potion
 powerlattice
 powerline
+powertown
 powerus
 powerverse
 pplwise
@@ -3870,6 +3893,7 @@ prime
 primeintellect
 primer
 primer.io
+primordiant
 prior-labs
 prism
 prive
@@ -3939,6 +3963,7 @@ pulse
 pulsora
 pure
 pure-app
+pureapp
 pursuit
 puzzle-consulting-services
 puzzle.io
@@ -4169,6 +4194,7 @@ rf-labs
 rho
 rhoda-ai
 rhythms
+ria-money-transfer
 ribbon-ai
 ricursive
 ridealso
@@ -4342,6 +4368,7 @@ sciforium
 scoreplay
 scorewarrior
 scout
+scout-ai
 scratchpad
 screenverse
 scribd
@@ -4378,6 +4405,7 @@ seifoundation
 seis
 seismic-change.com
 sekai
+sela
 select-labs
 sellerx
 sellfire
@@ -4500,6 +4528,7 @@ skip
 skip-loans
 skipup
 skr-reisen
+skyband systems
 skydio
 skydropx
 skydropx-frenet
@@ -4617,6 +4646,7 @@ specright
 specter
 spector-ai
 spectral
+spectral labs
 spekit
 spellbook.com
 spellbook.legal
@@ -4726,6 +4756,7 @@ straia
 strala-ai
 strange-loop-labs
 strategic-growth-partners
+stratos
 stratum-ai
 stratusgrid
 strava
@@ -4864,6 +4895,7 @@ tailwindcare
 tajir
 take2
 tako
+takt
 taktile
 talentdisruptors
 talentful
@@ -5159,6 +5191,7 @@ turn-river
 turnkey
 turnstile
 turquoise-health
+tutor-intelligence
 tuza
 twelve
 twelve-labs
@@ -5403,6 +5436,7 @@ wand
 wand-ai
 wander
 warp
+warp-sciences
 warpbuild
 warren
 watchpoint-labs
@@ -5464,6 +5498,7 @@ windmill
 windranger
 windsor-path-careers
 windsurf
+winklevosscapital
 winlux
 winona
 wiremock
@@ -5513,6 +5548,7 @@ workweave
 workwhilejobs
 workyard
 world-foundation
+worldengine
 worldlabs
 worldly
 worldmechanics
@@ -5544,6 +5580,7 @@ xona-space
 xoul
 xoxo-ai
 xpreso
+xterra ai
 xyz-reality
 yadda
 yazio
@@ -5592,6 +5629,7 @@ zero
 zerohomes
 zeromark
 zerorisk
+zetta2
 zettabyte-space
 ziina
 zilch

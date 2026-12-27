@@ -48,7 +48,19 @@ ATS = {
     'gem':        ('com,gem,jobs)',
                    re.compile(r'jobs\.gem\.com/([a-zA-Z0-9][\w.-]{1,48})', re.I),
                    {'api', 'embed', 'assets', 'static', 'robots.txt', 'sitemap.xml', 'favicon.ico', '_next'}),
+    # Oracle Recruiting Cloud: {pod host}/hcmUI/CandidateExperience/{lang}/sites/{site}.
+    # The slug keeps host/site; site names are case-sensitive in the jobs API.
+    'oracle':     ('com,oraclecloud,',
+                   re.compile(r'//([\w-]+\.fa\.(?:[\w-]+\.)?oraclecloud\.com)(?::443)?/hcmUI/CandidateExperience/[\w-]+/sites/([\w-]{1,64})', re.I),
+                   set()),
+    # iCIMS gives each career portal its own subdomain; the slug is that label.
+    'icims':      ('com,icims,',
+                   re.compile(r'//([\w-]+)\.icims\.com/(?:jobs|robots|sitemap)', re.I),
+                   {'www', 'api', 'developer', 'developers', 'login', 'community', 'care', 'marketing', 'media', 'cdn', 'cdn01', 'cdn02', 'cdn03', 'cdn04', 'cdn05', 'cdn06', 'cdn07', 'cdn08', 'cdn09', 'cdn10'}),
 }
+# Portals for employees or testing, which outsiders cannot apply through.
+NON_PUBLIC_RE = re.compile(r'internal|employee_referral|displaced', re.I)
+ICIMS_NON_PUBLIC_RE = re.compile(r'^(?:internal|employee|intranet|agency)|(?:^|-)(?:internal|referral|test|uat|sandbox)(?:-|$)', re.I)
 
 
 def http_get(url, range_=None, timeout=600):
@@ -137,11 +149,17 @@ def extract_from_cdx_range(crawl, cdx_file, offset, length, regex, skip):
             continue
         if m.re.groups == 3:
             # Internal-only boards list roles outsiders cannot apply to.
-            if m.group(3).lower() in skip or re.search(r'internal|employee_referral|displaced', m.group(3), re.I):
+            if m.group(3).lower() in skip or NON_PUBLIC_RE.search(m.group(3)):
                 continue
             slugs.add('/'.join(g.lower() for g in m.groups()))
             continue
+        if m.re.groups == 2:
+            if not NON_PUBLIC_RE.search(m.group(2)):
+                slugs.add(f'{m.group(1).lower()}/{m.group(2)}')
+            continue
         s = m.group(1).lower().rstrip('.-_')
+        if m.re is ATS['icims'][1] and ICIMS_NON_PUBLIC_RE.search(s):
+            continue
         if s and s not in skip and len(s) >= 2:
             slugs.add(s)
     return slugs
@@ -183,6 +201,11 @@ def main():
     for ats, new_slugs in discovered.items():
         path = out_dir / f'cc_{ats}_FINAL.txt'
         existing = set(ln.strip() for ln in path.read_text().splitlines() if ln.strip()) if path.exists() else set()
+        if ats == 'oracle':   # one site per host is enough: the adapter lists the whole host
+            hosts = {slug.split('/')[0] for slug in existing}
+            by_host = {slug.split('/')[0]: slug for slug in sorted(new_slugs, reverse=True)}
+            new_slugs = {slug for host, slug in by_host.items()
+                         if host not in hosts and not re.search(r'-(?:dev|test)\d*\b', host)}
         merged = existing | new_slugs
         path.write_text('\n'.join(sorted(merged)) + '\n')
         added = len(merged - existing)

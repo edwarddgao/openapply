@@ -4,7 +4,8 @@
 Usage:
   python3 oa_adapter.py --slug-dir slugs --out jobs.jsonl --limit 10
 """
-import argparse, json, sys, time, urllib.request, urllib.error, urllib.parse, re
+import argparse, gzip, html, http.client, json, os, random, sys, threading, time, urllib.request, urllib.error, urllib.parse, re
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field, asdict
 from typing import Optional, List, Dict, Any
@@ -16,7 +17,8 @@ TIMEOUT = 20
 @dataclass
 class JobPosting:
     id: str                         # {source}:{slug}:{native_id}
-    source: str                     # greenhouse|lever|ashby|rippling|gem|workday|smartrecruiters|workable
+    source: str                     # greenhouse|lever|ashby|rippling|gem|workday|smartrecruiters|workable|oracle|icims|eightfold|
+                                    # successfactors|amazon|meta|apple|ibm|tiktok|bytedance
     source_slug: str                # tenant slug on the ATS
     title: str
     apply_url: str
@@ -33,9 +35,79 @@ class JobPosting:
     salary_period: Optional[str] = None  # HOUR|DAY|WEEK|MONTH|YEAR
 
 RETRYABLE_STATUS = {408, 429, 500, 502, 503, 504}
-# Workday throttles sustained load per client IP with bare 429s (no Retry-After), and
-# the short retries below gave up on ~14% of its sites, so 429s get a longer backoff.
 RATE_LIMIT_RETRIES = 4   # waits 5, 10, 20, 40s
+
+class BudgetSpent(Exception):
+    """A paced source ran out of its time budget before this request."""
+
+class Pacer:
+    """One request rate for every thread talking to a source that throttles per client IP.
+
+    With 64 workers each backing off alone, Workday kept answering 429 for hours: 4,192 of
+    its 7,023 sites failed on 2026-12-26. Measured 2026-12-27: at 4-5 requests/s some 5-15%
+    of calls still get a stray 429, whatever the tenant, and clear on a later try. So a lone
+    429 only delays its own request; when they are half of the recent answers we are over
+    the limit, so everyone pauses and the rate drops. Successes raise it again slowly.
+    """
+    WINDOW, LIMIT = 20, 10   # pause once 10 of the last 20 answers were 429s
+
+    def __init__(self, rate: float = 4.0, low: float = 1.0, high: float = 5.0, pause: float = 30.0):
+        self.rate, self.low, self.high, self.pause = rate, low, high, pause
+        self.lock = threading.Lock()
+        self.next_at = self.paused_at = 0.0
+        self.recent: deque = deque(maxlen=self.WINDOW)
+        self.deadline: Optional[float] = None
+        self.throttled = self.pauses = 0
+
+    def start(self, minutes: float) -> None:
+        self.deadline = time.monotonic() + minutes * 60 if minutes else None
+
+    def stop(self) -> None:
+        """The source refuses this address: send nothing more this run."""
+        self.deadline = time.monotonic() - 1
+
+    def wait(self) -> float:
+        """Block until this thread may send; returns when that was. Turns are not reserved
+        ahead, so a pause also holds back the threads already waiting."""
+        while True:
+            with self.lock:
+                now = time.monotonic()
+                if self.deadline and now > self.deadline:
+                    raise BudgetSpent('time budget for this source is spent')
+                if now >= self.next_at:
+                    self.next_at = now + 1 / self.rate
+                    return now
+                left = self.next_at - now
+            time.sleep(left)
+
+    def succeeded(self) -> None:
+        with self.lock:
+            self.recent.append(0)
+            self.rate = min(self.high, self.rate + 0.005)
+
+    def throttle(self, sent_at: float) -> None:
+        with self.lock:
+            self.throttled += 1
+            if sent_at < self.paused_at:   # sent before the last pause, so already answered for
+                return
+            self.recent.append(1)
+            if sum(self.recent) < self.LIMIT:
+                return
+            self.recent.clear(); self.pauses += 1
+            self.rate = max(self.low, self.rate * 0.7)
+            self.paused_at = time.monotonic()
+            self.next_at = self.paused_at + self.pause
+
+PACERS = {'workday': Pacer(), 'eightfold': Pacer(rate=0.7, low=0.3, high=0.7), 'meta': Pacer(rate=3, high=3)}
+
+def pacer_for(url: str) -> Optional[Pacer]:
+    parts = urllib.parse.urlsplit(url)
+    host = parts.hostname or ''
+    if host.endswith('.myworkdayjobs.com'): return PACERS['workday']
+    if host == 'www.metacareers.com': return PACERS['meta']
+    # Eightfold customers use their own domains, so go by the API path.
+    if parts.path.startswith(('/api/pcsx/', '/api/apply/v2/')): return PACERS['eightfold']
+    return None
 
 def _retry_wait(err: Exception, attempt: int, retries: int) -> Optional[float]:
     """Seconds to sleep before retrying after err, or None to give up."""
@@ -45,17 +117,26 @@ def _retry_wait(err: Exception, attempt: int, retries: int) -> Optional[float]:
             return 5 * 2 ** attempt if attempt < RATE_LIMIT_RETRIES else None
     return 1 + attempt if attempt < retries else None
 
-def http_get(url: str, timeout: int = TIMEOUT, retries: int = 2) -> bytes:
-    attempt = 0
+def http_send(req: urllib.request.Request, timeout: int = TIMEOUT, retries: int = 2) -> bytes:
+    attempt, pacer = 0, pacer_for(req.full_url)
     while True:
+        turn = pacer.wait() if pacer else 0.0
         try:
-            req = urllib.request.Request(url, headers={'User-Agent': UA, 'Accept': 'application/json'})
             with urllib.request.urlopen(req, timeout=timeout) as r:
-                return r.read()
-        except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
+                body = r.read()
+            if pacer: pacer.succeeded()
+            return body
+        except (urllib.error.URLError, TimeoutError, ConnectionError, http.client.IncompleteRead) as e:
+            if pacer and isinstance(e, urllib.error.HTTPError) and e.code == 429: pacer.throttle(turn)
             wait = _retry_wait(e, attempt, retries)
             if wait is None: raise
             time.sleep(wait); attempt += 1
+
+def http_get(url: str, timeout: int = TIMEOUT, retries: int = 2, accept: str = 'application/json',
+             gzipped: bool = False) -> bytes:
+    headers = {'User-Agent': UA, 'Accept': accept, **({'Accept-Encoding': 'gzip'} if gzipped else {})}
+    body = http_send(urllib.request.Request(url, headers=headers), timeout, retries)
+    return gzip.decompress(body) if gzipped and body[:2] == b'\x1f\x8b' else body
 
 def http_json(url: str, timeout: int = TIMEOUT) -> Any:
     return json.loads(http_get(url, timeout))
@@ -235,18 +316,9 @@ WORKDAY_LIST_CAP = 2000   # the unfiltered list API repeats itself past offset 2
 FULL_BOARDS = False
 FULL_BOARDS_DETAIL_DAYS = 2
 
-def http_post_json(url: str, body: dict, timeout: int = TIMEOUT, retries: int = 2) -> Any:
-    attempt = 0
-    while True:
-        try:
-            req = urllib.request.Request(url, data=json.dumps(body).encode(), method='POST', headers={
-                'User-Agent': UA, 'Accept': 'application/json', 'Content-Type': 'application/json'})
-            with urllib.request.urlopen(req, timeout=timeout) as r:
-                return json.loads(r.read())
-        except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
-            wait = _retry_wait(e, attempt, retries)
-            if wait is None: raise
-            time.sleep(wait); attempt += 1
+def http_post_json(url: str, body: dict, timeout: int = TIMEOUT, retries: int = 2, headers: Optional[dict] = None) -> Any:
+    return json.loads(http_send(urllib.request.Request(url, data=json.dumps(body).encode(), method='POST', headers={
+        'User-Agent': UA, 'Accept': 'application/json', 'Content-Type': 'application/json', **(headers or {})}), timeout, retries))
 
 def _workday_age_days(posted_on: str) -> Optional[int]:
     s = (posted_on or '').lower()
@@ -281,7 +353,9 @@ def fetch_workday(slug: str) -> List[JobPosting]:
             break
     postings = [p for p in {p.get('externalPath'): p for p in postings}.values() if p.get('externalPath')]
     if FULL_BOARDS:
-        wanted = [p for p in postings if (_workday_age_days(p.get('postedOn')) or 0) <= FULL_BOARDS_DETAIL_DAYS]
+        # Reach back to the last visit, or jobs posted between two visits never get a description.
+        window = max(FULL_BOARDS_DETAIL_DAYS, min(CARRY.days_since('workday', slug) or 0, CARRY_MAX_DAYS))
+        wanted = [p for p in postings if (_workday_age_days(p.get('postedOn')) or 0) <= window]
     else:
         wanted = [p for p in postings if _workday_role_like(p.get('title') or '')
                   and (_workday_age_days(p.get('postedOn')) or 0) <= WORKDAY_MAX_AGE]
@@ -425,7 +499,6 @@ def fetch_workable(slug: str = WORKABLE_FEED_SLUG) -> List[JobPosting]:
     import xml.etree.ElementTree as ET
     from email.utils import parsedate_to_datetime
     out: Dict[str, JobPosting] = {}
-    import gzip
     # Since 2026-11-23 the feed returns 403 "compressed download required" unless
     # the client asks for gzip.
     req = urllib.request.Request(WORKABLE_FEED_URL, headers={'User-Agent': 'openapply/1.0',
@@ -463,6 +536,436 @@ def fetch_workable(slug: str = WORKABLE_FEED_SLUG) -> List[JobPosting]:
             )
     return list(out.values())
 
+# ---------- Oracle Recruiting Cloud ----------
+# Slug is host/site. The API ignores a site number it does not know and then returns the
+# whole host: exactly the union of its career sites (checked on 8 hosts, 2026-12-27). So
+# one listing per host covers every site without duplicates; the slug's site is only used
+# for links. Details (description, start time) follow the FULL_BOARDS_DETAIL_DAYS rule.
+ORACLE_ALL_SITES = 'ALL_SITES'
+ORACLE_PAGE = 200
+ORACLE_LIST_CAP = 10000   # offsets from 10000 on come back empty
+# Some employers re-date every posting daily (one retailer: 91k), so "recent" needs a bound.
+ORACLE_DETAIL_CAP = 500
+
+def fetch_oracle(slug: str) -> List[JobPosting]:
+    host, site = slug.split('/')
+    api = f'https://{host}/hcmRestApi/resources/latest'
+    postings: Dict[str, dict] = {}
+    for offset in range(0, ORACLE_LIST_CAP, ORACLE_PAGE):
+        d = http_json(f'{api}/recruitingCEJobRequisitions?onlyData=true&expand=requisitionList.secondaryLocations'
+                      f'&finder=findReqs;siteNumber={ORACLE_ALL_SITES},limit={ORACLE_PAGE},offset={offset},'
+                      f'sortBy=POSTING_DATES_DESC', timeout=40)
+        page = (d.get('items') or [{}])[0]
+        postings.update((str(p['Id']), p) for p in page.get('requisitionList') or [] if p.get('Id'))
+        if offset + ORACLE_PAGE >= (page.get('TotalJobsCount') or 0): break
+
+    today = datetime.now(timezone.utc).date()
+    recent = (today - timedelta(days=FULL_BOARDS_DETAIL_DAYS)).isoformat()
+    wanted = [i for i, p in postings.items() if (p.get('PostedDate') or '') >= recent][:ORACLE_DETAIL_CAP]
+
+    def detail(job_id):
+        try:
+            d = http_json(f'{api}/recruitingCEJobRequisitionDetails?onlyData=true&expand=all'
+                          f'&finder=ById;Id=%22{urllib.parse.quote(job_id)}%22,siteNumber={site}')
+            return (d.get('items') or [{}])[0]
+        except (OSError, ValueError):
+            return {}   # keep the listed row without a description
+
+    with ThreadPoolExecutor(4) as ex:
+        details = dict(zip(wanted, ex.map(detail, wanted)))
+    out = []
+    for job_id, p in postings.items():
+        j = details.get(job_id, {})
+        places = [p.get('PrimaryLocation')] + [l.get('Name') for l in p.get('secondaryLocations') or []]
+        kind = p.get('WorkplaceTypeCode')
+        out.append(JobPosting(
+            id=f'oracle:{host}:{job_id}',
+            source='oracle', source_slug=slug,
+            title=p.get('Title') or '',
+            apply_url=f'https://{host}/hcmUI/CandidateExperience/en/sites/{site}/job/{urllib.parse.quote(job_id)}',
+            description_html=''.join(j.get(k) or '' for k in (
+                'ExternalDescriptionStr', 'ExternalResponsibilitiesStr', 'ExternalQualificationsStr')) or None,
+            employment_type=j.get('JobSchedule') or p.get('JobSchedule'),
+            department=j.get('Category') or p.get('JobFamily'),
+            locations=list(dict.fromkeys(l for l in places if l)),
+            remote=(kind == 'ORA_REMOTE') if kind else None,
+            posted_at=j.get('ExternalPostedStartDate') or p.get('PostedDate'),
+        ))
+    return out
+
+# ---------- iCIMS ----------
+# No JSON API: job cards come from the HTML search page, and each job page embeds a
+# schema.org JobPosting. The list has no dates, so only the newest jobs (highest ids) get
+# a detail fetch; the rest are listed without a description or posting date.
+# Written from Common Crawl copies because every *.icims.com career host was failing DNS
+# on 2026-12-27; run it against live portals before adding it to DEFAULT_ATS.
+ICIMS_DETAIL_CAP = 10
+ICIMS_MAX_PAGES = 200
+_ICIMS_CARD_RE = re.compile(r'<li class="iCIMS_JobCardItem">(.*?)</li>\s*(?=<li class="iCIMS_JobCardItem">|</ul>)', re.S)
+_ICIMS_LINK_RE = re.compile(r'<a href="([^"?]*/jobs/(\d+)/[^"?]*/job)[^"]*"[^>]*>(.*?)</a>', re.S)
+_ICIMS_FIELD_RE = re.compile(r'<dt[^>]*>(.*?)</dt>\s*<dd[^>]*>(.*?)</dd>', re.S)
+_ICIMS_LEFT_RE = re.compile(r'<div class="col-xs-6 header left">(.*?)</div>', re.S)
+_LD_JSON_RE = re.compile(r'<script[^>]*application/ld\+json[^>]*>(.*?)</script>', re.S)
+
+def _text(fragment: str) -> str:
+    return ' '.join(html.unescape(re.sub(r'<[^>]+>', ' ', fragment)).split())
+
+def parse_icims_list(page: str) -> tuple:
+    """([{id, url, title, fields}], number of result pages)"""
+    jobs = []
+    for card in _ICIMS_CARD_RE.findall(page):
+        link = _ICIMS_LINK_RE.search(card)
+        if not link: continue
+        heading = re.search(r'<h[1-6][^>]*>(.*?)</h[1-6]>', link.group(3), re.S)
+        fields = {}
+        for block in _ICIMS_LEFT_RE.findall(card):
+            label = re.search(r'field-label">(.*?)</span>(.*)', block, re.S)
+            if label: fields[_text(label.group(1)).lower()] = _text(label.group(2))
+        for name, value in _ICIMS_FIELD_RE.findall(card):
+            fields[_text(name).lower()] = _text(value)
+        jobs.append({'id': link.group(2), 'url': link.group(1), 'fields': fields,
+                     'title': _text(heading.group(1) if heading else link.group(3))})
+    pages = re.search(r'Page\s+\d+\s+of\s+(\d+)', page)
+    return jobs, int(pages.group(1)) if pages else 1
+
+def parse_job_ld(page: str) -> dict:
+    for block in _LD_JSON_RE.findall(page):
+        try: d = json.loads(block)
+        except ValueError: continue
+        if isinstance(d, dict) and d.get('@type') == 'JobPosting': return d
+    return {}
+
+def _icims_place(place: dict) -> str:
+    address = place.get('address') or {}
+    parts = [address.get(k) for k in ('addressLocality', 'addressRegion', 'addressCountry')]
+    return ', '.join(p.strip(' ,') for p in parts if p and p != 'UNAVAILABLE')
+
+def fetch_icims(slug: str) -> List[JobPosting]:
+    base = f'https://{slug}.icims.com/jobs'
+    found: Dict[str, dict] = {}
+    for n in range(ICIMS_MAX_PAGES):
+        page = http_get(f'{base}/search?ss=1&in_iframe=1&pr={n}', accept='text/html').decode('utf-8', 'replace')
+        jobs, pages = parse_icims_list(page)
+        new = [j for j in jobs if j['id'] not in found]
+        found.update((j['id'], j) for j in new)
+        if not new or n + 1 >= pages: break
+
+    def detail(j):
+        try:
+            return parse_job_ld(http_get(f"{j['url']}?in_iframe=1", accept='text/html').decode('utf-8', 'replace'))
+        except OSError:
+            return {}
+    newest = sorted(found.values(), key=lambda j: -int(j['id']))[:ICIMS_DETAIL_CAP]
+    details = {j['id']: detail(j) for j in newest}
+    out = []
+    for job_id, j in found.items():
+        d, f = details.get(job_id, {}), j['fields']
+        places = d.get('jobLocation') or []
+        locs = [p for p in map(_icims_place, places if isinstance(places, list) else [places]) if p]
+        # A card shows only the first of several locations, so the job page wins.
+        if not locs:
+            locs = next(([v] for k, v in f.items() if v and ('location' in k or k == 'city')), [])
+        kind = d.get('employmentType')
+        out.append(JobPosting(
+            id=f'icims:{slug}:{job_id}',
+            source='icims', source_slug=slug,
+            title=d.get('title') or j['title'],
+            apply_url=j['url'],
+            description_html=d.get('description'),
+            employment_type=kind if isinstance(kind, str) and kind != 'OTHER' else f.get('type') or f.get('position type'),
+            department=f.get('department') or f.get('category') or d.get('occupationalCategory'),
+            locations=locs,
+            remote=(any('remote' in l.lower() for l in locs) or 'remote' in f.get('remote', '').lower()) if locs else None,
+            posted_at=d.get('datePosted'),
+        ))
+    return out
+
+# ---------- Eightfold ----------
+# Slug is host/domain, where domain is the employer id the API wants (from the site's own
+# sitemap). Newer career sites answer on pcsx; the others say "PCSX is not enabled" with a
+# 403 and use the older v2 endpoint. Both give 10 jobs a page whatever is asked for.
+EIGHTFOLD_PAGE = 10
+EIGHTFOLD_DETAIL_CAP = 100
+# CloudFront blocks an address across every employer after roughly 500 requests in 7 minutes
+# (2026-12-27), hence the slow Pacer, and the cap on the few employers with more jobs.
+EIGHTFOLD_LIST_CAP = 3000
+
+def fetch_eightfold(slug: str) -> List[JobPosting]:
+    host, domain = slug.split('/')
+    def ask(path: str) -> dict:
+        try:
+            return http_json(f'https://{host}/api/{path}')
+        except urllib.error.HTTPError as e:
+            # Eightfold's own refusals are JSON; an HTML one is the block, and asking on prolongs it.
+            if e.code == 403 and not e.read(200).lstrip().startswith(b'{'):
+                PACERS['eightfold'].stop()
+                raise BudgetSpent('eightfold is blocking this address') from e
+            raise
+    def listing(api: str, start: int) -> dict:
+        d = ask(f'{api}?domain={domain}&query=&location=&start={start}&sort_by=timestamp')
+        return d.get('data') or d
+    api = 'pcsx/search'
+    try:
+        page = listing(api, 0)
+    except urllib.error.HTTPError as e:
+        if e.code != 403: raise
+        api = 'apply/v2/jobs'
+        page = listing(api, 0)
+    postings: Dict[str, dict] = {}
+    start = 0
+    while page.get('positions'):
+        postings.update((str(p['id']), p) for p in page['positions'])
+        start += len(page['positions'])
+        if start >= min(page.get('count') or 0, EIGHTFOLD_LIST_CAP): break
+        page = listing(api, start)
+
+    cutoff = time.time() - FULL_BOARDS_DETAIL_DAYS * 86400
+    posted = lambda p: p.get('postedTs') or p.get('t_create') or 0
+    wanted = [i for i, p in postings.items() if posted(p) >= cutoff][:EIGHTFOLD_DETAIL_CAP]
+    def detail(job_id: str) -> Optional[str]:
+        try:
+            if api == 'pcsx/search':
+                d = ask(f'pcsx/position_details?position_id={job_id}&domain={domain}&hl=en')
+                return (d.get('data') or {}).get('jobDescription')
+            return ask(f'apply/v2/jobs/{job_id}?domain={domain}').get('job_description')
+        except (OSError, ValueError, BudgetSpent):
+            return None   # keep the listed row without a description
+    with ThreadPoolExecutor(2) as ex:
+        details = dict(zip(wanted, ex.map(detail, wanted)))
+    out = []
+    for job_id, p in postings.items():
+        option = p.get('workLocationOption') or p.get('work_location_option')
+        out.append(JobPosting(
+            id=f'eightfold:{host}:{job_id}',
+            source='eightfold', source_slug=slug,
+            title=p.get('name') or '',
+            apply_url=p.get('canonicalPositionUrl') or f'https://{host}/careers/job/{job_id}',
+            description_html=details.get(job_id) or None,
+            department=p.get('department'),
+            locations=[l for l in p.get('locations') or [p.get('location')] if l],
+            remote=(option.startswith('remote')) if option else None,
+            posted_at=_epoch_to_iso(posted(p) * 1000),
+            updated_at=_epoch_to_iso((p.get('t_update') or 0) * 1000),
+        ))
+    return out
+
+# ---------- SuccessFactors ----------
+# Slug is the career site's host. Each site publishes a Google-jobs RSS feed with every
+# open job and its full description, but no posting date.
+_XML_ILLEGAL_RE = re.compile(rb'[\x00-\x08\x0b\x0c\x0e-\x1f]')
+
+def fetch_successfactors(slug: str) -> List[JobPosting]:
+    import xml.etree.ElementTree as ET
+    body = http_get(f'https://{slug}/googlefeed.xml', timeout=180, accept='*/*', gzipped=True)
+    root = ET.fromstring(_XML_ILLEGAL_RE.sub(b'', body))
+    out: Dict[str, JobPosting] = {}
+    for item in root.iter('item'):
+        d = {c.tag.rsplit('}', 1)[-1]: (c.text or '').strip() for c in item}
+        place, job_id = d.get('location') or '', d.get('id') or d.get('guid')
+        if not job_id: continue
+        if job_id in out:
+            if place and place not in out[job_id].locations: out[job_id].locations.append(place)
+            continue
+        out[job_id] = JobPosting(
+            id=f'successfactors:{slug}:{job_id}',
+            source='successfactors', source_slug=slug,
+            title=(d.get('title') or '').removesuffix(f'({place})').strip(),
+            apply_url=d.get('link') or f'https://{slug}/job/{job_id}/',
+            description_html=html.unescape(d.get('description') or '') or None,
+            department=d.get('job_function') or None,
+            locations=[place] if place else [],
+            remote=('remote' in place.lower() or None) if place else None,
+        )
+    return list(out.values())
+
+# ---------- Amazon ----------
+# The search returns at most 10,000 jobs per query, so it is asked per country, and per
+# category within a country that is still too large (the US).
+AMAZON_CAP = 10000
+
+def fetch_amazon(slug: str = 'amazon') -> List[JobPosting]:
+    def search(filters: list, offset: int = 0, facet: str = '') -> dict:
+        params = [('result_limit', 100), ('offset', offset), ('sort', 'recent'), *filters]
+        if facet: params.append(('facets[]', facet))
+        d = http_json('https://www.amazon.jobs/en/search.json?' + urllib.parse.urlencode(params), timeout=60)
+        if d.get('error'): raise ValueError(f"amazon search: {d['error']}")
+        return d
+    def values(facet: str, filters: list) -> list:
+        rows = search(filters, facet=facet)['facets'].get(f'{facet}_facet') or []
+        return [pair for row in rows for pair in row.items()]
+    queries = []
+    for country, count in values('normalized_country_code', []):
+        by_country = [('normalized_country_code[]', country)]
+        if count < AMAZON_CAP: queries.append((by_country, count)); continue
+        queries += [([*by_country, ('category[]', c)], n) for c, n in values('category', by_country)]
+    pages = [(f, offset) for f, n in queries for offset in range(0, min(n, AMAZON_CAP), 100)]
+    with ThreadPoolExecutor(4) as ex:
+        found = [j for d in ex.map(lambda q: search(*q), pages) for j in d.get('jobs') or []]
+    out: Dict[str, JobPosting] = {}
+    for j in found:
+        places = []
+        for raw in j.get('locations') or []:
+            try: places.append(json.loads(raw).get('normalizedLocation'))
+            except (ValueError, AttributeError): pass
+        places = list(dict.fromkeys(p for p in places if p)) or [j.get('normalized_location') or j.get('location')]
+        sections = (('', 'description'), ('Basic Qualifications', 'basic_qualifications'),
+                    ('Preferred Qualifications', 'preferred_qualifications'))
+        try: posted = datetime.strptime(j.get('posted_date') or '', '%B %d, %Y').date().isoformat()
+        except ValueError: posted = None
+        out[j['id_icims']] = JobPosting(
+            id=f"amazon:amazon:{j['id_icims']}",
+            source='amazon', source_slug='amazon',
+            title=j.get('title') or '',
+            apply_url=f"https://www.amazon.jobs{j.get('job_path')}",
+            description_html=''.join((f'<h2>{h}</h2>' if h else '') + j[k] for h, k in sections if j.get(k)) or None,
+            employment_type=j.get('job_schedule_type'),
+            department=j.get('job_category'),
+            locations=[p for p in places if p],
+            remote=any('virtual' in (p or '').lower() or 'remote' in (p or '').lower() for p in places) or None,
+            posted_at=posted,
+        )
+    return list(out.values())
+
+# ---------- Meta ----------
+# The sitemap lists every job but only its URL (and stamps them all with today's date), so
+# each job page is read once and its row reused from the carry-over file after that.
+def fetch_meta(slug: str = 'meta') -> List[JobPosting]:
+    sitemap = http_get('https://www.metacareers.com/jobsearch/sitemap.xml', accept='*/*').decode()
+    urls = {m.group(2): m.group(1) for m in re.finditer(r'<loc>(https://[^<]*/job_details/(\d+)/?)</loc>', sitemap)}
+    known = {row['id'].rsplit(':', 1)[-1]: row for row in CARRY.rows('meta', slug) or []}
+    def read(job_id: str) -> Optional[JobPosting]:
+        if job_id in known: return JobPosting(**known[job_id])
+        try:
+            page = http_get(urls[job_id], accept='text/html', gzipped=True).decode('utf-8', 'replace')
+        except (OSError, http.client.IncompleteRead, BudgetSpent):
+            return None
+        d = parse_job_ld(page)
+        if not d: return None
+        places = d.get('jobLocation') or []
+        places = [p.get('name') for p in (places if isinstance(places, list) else [places]) if p.get('name')]
+        sections = (('', 'description'), ('Responsibilities', 'responsibilities'), ('Qualifications', 'qualifications'))
+        return JobPosting(
+            id=f'meta:meta:{job_id}', source='meta', source_slug=slug,
+            title=d.get('title') or '', apply_url=urls[job_id],
+            description_html=''.join((f'<h2>{h}</h2>' if h else '') + str(d[k]) for h, k in sections if d.get(k)) or None,
+            employment_type=d.get('employmentType') if isinstance(d.get('employmentType'), str) else None,
+            locations=places,
+            remote=(d.get('jobLocationType') == 'TELECOMMUTE' or any('remote' in p.lower() for p in places)) or None,
+            posted_at=d.get('datePosted'),
+        )
+    with ThreadPoolExecutor(4) as ex:
+        jobs = [job for job in ex.map(read, urls) if job]
+    # A few unreadable pages are tried again next run; losing most of them is a failure.
+    if len(jobs) < len(urls) / 2: raise ValueError(f'meta: read only {len(jobs)} of {len(urls)} job pages')
+    return jobs
+
+# ---------- Apple ----------
+# Search pages embed their results as JSON, with a short summary; the full text comes from
+# the job page, read for the newest postings only.
+APPLE_DETAIL_CAP = 300
+_APPLE_DATA_RE = re.compile(r'__staticRouterHydrationData = JSON\.parse\("(.*?)"\);?\s*</script>', re.S)
+
+def _apple_page(path: str) -> dict:
+    page = http_get(f'https://jobs.apple.com/en-us/{path}', accept='text/html', gzipped=True).decode('utf-8', 'replace')
+    found = _APPLE_DATA_RE.search(page)
+    if not found: raise ValueError(f'apple: no embedded data on {path}')
+    return json.loads(json.loads(f'"{found.group(1)}"'))['loaderData']
+
+def fetch_apple(slug: str = 'apple') -> List[JobPosting]:
+    first = _apple_page('search?sort=newest&page=1')['search']
+    size = len(first['searchResults'])
+    pages = range(2, (first['totalRecords'] + size - 1) // size + 1) if size else []
+    postings: Dict[str, dict] = {}
+    with ThreadPoolExecutor(4) as ex:
+        for page in [first, *ex.map(lambda n: _apple_page(f'search?sort=newest&page={n}')['search'], pages)]:
+            for p in page.get('searchResults') or []:   # one row per role and location
+                first_seen = postings.setdefault(p['positionId'], p)
+                if first_seen is not p: first_seen['locations'] = (first_seen.get('locations') or []) + (p.get('locations') or [])
+        path = lambda p: f"details/{p['positionId']}/{p.get('transformedPostingTitle') or ''}"
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=FULL_BOARDS_DETAIL_DAYS)).isoformat()
+        wanted = [p for p in postings.values() if (p.get('postDateInGMT') or '') >= cutoff][:APPLE_DETAIL_CAP]
+        def detail(p: dict) -> str:
+            try: d = _apple_page(path(p))['jobDetails']['jobsData']
+            except (OSError, ValueError, KeyError, TypeError): return ''
+            return '\n\n'.join(d[k] for k in ('jobSummary', 'description', 'minimumQualifications',
+                                              'preferredQualifications') if isinstance(d.get(k), str) and d[k])
+        details = dict(zip((p['positionId'] for p in wanted), ex.map(detail, wanted)))
+    out = []
+    for job_id, p in postings.items():
+        places = [', '.join(dict.fromkeys(filter(None, (l.get('name'), l.get('stateProvince'), l.get('countryName')))))
+                  for l in p.get('locations') or []]
+        out.append(JobPosting(
+            id=f'apple:apple:{job_id}', source='apple', source_slug=slug,
+            title=p.get('postingTitle') or '', apply_url=f'https://jobs.apple.com/en-us/{path(p)}',
+            description_html=details.get(job_id) or p.get('jobSummary') or None,
+            department=(p.get('team') or {}).get('teamName'),
+            locations=list(dict.fromkeys(l for l in places if l)), remote=p.get('homeOffice'),
+            posted_at=p.get('postDateInGMT'),
+        ))
+    return out
+
+# ---------- IBM ----------
+def fetch_ibm(slug: str = 'ibm') -> List[JobPosting]:
+    out: Dict[str, JobPosting] = {}
+    for start in range(0, 10000, 100):
+        hits = http_post_json('https://www-api.ibm.com/search/api/v2', {
+            'appId': 'careers', 'scopes': ['careers2'], 'query': {'bool': {'must': []}}, 'size': 100, 'from': start,
+            'sort': [{'dcdate': 'desc'}], '_source': ['title', 'url', 'body', 'dcdate', 'field_keyword_08',
+                                                    'field_keyword_17', 'field_keyword_18', 'field_keyword_19']},
+            timeout=60)['hits']
+        for hit in hits['hits']:
+            j = hit['_source']
+            job_id = re.search(r'jobId=(\d+)', j.get('url') or '')
+            if not job_id: continue
+            place = j.get('field_keyword_19')
+            out[job_id.group(1)] = JobPosting(
+                id=f'ibm:ibm:{job_id.group(1)}', source='ibm', source_slug=slug,
+                title=j.get('title') or '', apply_url=j['url'], description_html=j.get('body'),
+                employment_type=j.get('field_keyword_18'), department=j.get('field_keyword_08'),
+                locations=[place] if place else [],
+                remote=('remote' in j['field_keyword_17'].lower()) if j.get('field_keyword_17') else None,
+                posted_at=j.get('dcdate'))
+        if start + 100 >= hits['total']['value']: break
+    return list(out.values())
+
+# ---------- TikTok / ByteDance ----------
+# Same careers system on two hosts; website-path tells the API which site is asking.
+def _bytedance_jobs(source: str, api: str, website_path: str, link: str) -> List[JobPosting]:
+    out: Dict[str, JobPosting] = {}
+    offset, count = 0, 1
+    while offset < count:
+        d = http_post_json(f'{api}/api/v1/public/supplier/search/job/posts', {
+            'keyword': '', 'limit': 100, 'offset': offset, 'job_category_id_list': [], 'location_code_list': [],
+            'subject_id_list': [], 'recruitment_id_list': []}, timeout=60,
+            headers={'website-path': website_path, 'accept-language': 'en-US'})
+        if d.get('code') != 0: raise ValueError(f"{source}: {d.get('message')}")
+        count = d['data'].get('count') or 0
+        jobs = d['data'].get('job_post_list') or []
+        if not jobs: break
+        offset += len(jobs)
+        for j in jobs:
+            place, names = j.get('city_info'), []
+            while place:
+                names.append(place.get('en_name')); place = place.get('parent')
+            pay = j.get('job_post_info') or {}
+            text = [j.get('description'), j.get('requirement')]
+            out[j['id']] = JobPosting(
+                id=f"{source}:{source}:{j['id']}", source=source, source_slug=source,
+                title=j.get('title') or '', apply_url=link.format(j['id']),
+                description_html='\n\n'.join(t for t in text if t) or None,
+                employment_type=(j.get('recruit_type') or {}).get('en_name'),
+                department=(j.get('job_category') or {}).get('en_name'),
+                locations=[', '.join(dict.fromkeys(filter(None, names)))] if names else [],
+                salary_min=pay.get('min_salary'), salary_max=pay.get('max_salary'), salary_currency=pay.get('currency'))
+    return list(out.values())
+
+def fetch_tiktok(slug: str = 'tiktok') -> List[JobPosting]:
+    return _bytedance_jobs('tiktok', 'https://api.lifeattiktok.com', 'tiktok', 'https://lifeattiktok.com/search/{}')
+
+def fetch_bytedance(slug: str = 'bytedance') -> List[JobPosting]:
+    return _bytedance_jobs('bytedance', 'https://jobs.bytedance.com', 'en',
+                           'https://jobs.bytedance.com/en/position/{}/detail')
+
 ADAPTERS = {
     'greenhouse': fetch_greenhouse,
     'lever':      fetch_lever,
@@ -472,14 +975,30 @@ ADAPTERS = {
     'workday':    fetch_workday,
     'smartrecruiters': fetch_smartrecruiters,
     'workable':   fetch_workable,
+    'oracle':     fetch_oracle,
+    'icims':      fetch_icims,
+    'eightfold':  fetch_eightfold,
+    'successfactors': fetch_successfactors,
+    'amazon':     fetch_amazon,
+    'meta':       fetch_meta,
+    'apple':      fetch_apple,
+    'ibm':        fetch_ibm,
+    'tiktok':     fetch_tiktok,
+    'bytedance':  fetch_bytedance,
 }
+# Sources that are one task rather than one per board; they need no slug file.
+SINGLE_TASK = {'workable': WORKABLE_FEED_SLUG,
+               **{ats: ats for ats in ('amazon', 'meta', 'apple', 'ibm', 'tiktok', 'bytedance')}}
+# iCIMS is opt-in (--ats icims) until it has been run against live portals.
+DEFAULT_ATS = [ats for ats in ADAPTERS if ats != 'icims']
 
 # Errors that mean the board itself is gone, not that the fetch went wrong. Workday
 # answers 422 for a retired career site.
 GONE_STATUS = {404, 410, 422}
 # Rippling answers 403 to everything once it sees too many connections (each tenant also
 # opens 4 detail threads), so it gets its own small pool instead of the shared one.
-SOURCE_WORKERS = {'rippling': 4}
+# Workday's pool only has to keep its Pacer busy; the rest would just queue for a turn.
+SOURCE_WORKERS = {'rippling': 4, 'workday': 16, 'icims': 8, 'eightfold': 8, 'successfactors': 12}
 RETRY_WORKERS = 8
 # A board that has been gone this many runs in a row is only re-checked on every
 # DEAD_RECHECK_EVERY-th run after that.
@@ -497,6 +1016,57 @@ def run_adapter(ats: str, slug: str) -> tuple:
         return (ats, slug, ADAPTERS[ats](slug), None)
     except Exception as e:
         return (ats, slug, [], e)
+
+# At the pace Workday tolerates, one run cannot reach all ~7k boards. So the boards visited
+# longest ago go first, and a board not reached keeps its last good rows for a few days
+# instead of vanishing from the snapshot. The other sources here reuse the same file when a
+# fetch fails, and to publish a description only the first time a job appears.
+CARRY_SOURCES = {'workday', 'eightfold', 'successfactors', 'amazon', 'meta', 'apple', 'ibm', 'tiktok', 'bytedance'}
+DESCRIBE_ONCE = {'successfactors', 'amazon', 'ibm', 'tiktok', 'bytedance'}   # lists already include descriptions
+CARRY_MAX_DAYS = 5
+
+class CarryOver:
+    """Last good rows per board, one "day<TAB>ats:slug<TAB>[rows]" line each (gzip)."""
+    def __init__(self) -> None:
+        self.boards: Dict[str, tuple] = {}   # 'ats:slug' -> (day, rows as JSON text)
+        self.today = datetime.now(timezone.utc).date()
+
+    def load(self, path: str) -> None:
+        self.boards = {}
+        try:
+            with gzip.open(path, 'rt', encoding='utf-8') as f:
+                for line in f:
+                    day, key, rows = line.rstrip('\n').split('\t', 2)
+                    datetime.fromisoformat(day)
+                    self.boards[key] = (day, rows)
+        except (OSError, EOFError, ValueError) as e:
+            if not isinstance(e, FileNotFoundError):
+                print(f'WARN: carry-over file {path} unreadable past {len(self.boards)} boards: {e}', file=sys.stderr)
+
+    def _age(self, key: str) -> Optional[int]:
+        if key not in self.boards: return None
+        return (self.today - datetime.fromisoformat(self.boards[key][0]).date()).days
+
+    def days_since(self, ats: str, slug: str) -> Optional[int]:
+        return self._age(f'{ats}:{slug}')
+
+    def keep(self, ats: str, slug: str, jobs: List[JobPosting]) -> None:
+        # The published dataset gives each description once, so carried rows go without it.
+        rows = [{**asdict(jp), 'description_html': None if FULL_BOARDS else jp.description_html} for jp in jobs]
+        self.boards[f'{ats}:{slug}'] = (self.today.isoformat(), json.dumps(rows))
+
+    def rows(self, ats: str, slug: str) -> Optional[List[dict]]:
+        age = self.days_since(ats, slug)
+        return json.loads(self.boards[f'{ats}:{slug}'][1]) if age is not None and age <= CARRY_MAX_DAYS else None
+
+    def save(self, path: str) -> None:
+        tmp = f'{path}.tmp'
+        with gzip.open(tmp, 'wt', encoding='utf-8', compresslevel=5) as f:
+            for key, (day, rows) in self.boards.items():
+                if self._age(key) <= CARRY_MAX_DAYS: f.write(f'{day}\t{key}\t{rows}\n')
+        os.replace(tmp, path)
+
+CARRY = CarryOver()
 
 def load_dead(path: str) -> Dict[str, int]:
     """{"ats:slug": consecutive runs the board has been gone}"""
@@ -529,7 +1099,7 @@ def main():
     ap.add_argument('--limit', type=int, default=0, help='max slugs per ATS (0=all)')
     ap.add_argument('--workers', type=int, default=8)
     ap.add_argument('--stats', default='', help='write per-ATS tenant ok/err and job counts as JSON')
-    ap.add_argument('--ats', default=','.join(ADAPTERS))
+    ap.add_argument('--ats', default=','.join(DEFAULT_ATS))
     ap.add_argument('--suffix', default='FINAL', help='slug file suffix (FINAL or NEW)')
     ap.add_argument('--full-boards', action='store_true',
                     help='keep every Workday/SmartRecruiters posting (for the published dataset); '
@@ -540,6 +1110,12 @@ def main():
     ap.add_argument('--dead-slugs', default='',
                     help='JSON file counting runs each board has been gone; long-gone boards are '
                          f're-checked every {DEAD_RECHECK_EVERY} runs instead of every run')
+    ap.add_argument('--paced-minutes', type=float, default=120,
+                    help=f'time budget for each source paced to stay under its rate limit '
+                         f'({", ".join(PACERS)}; 0 = no limit)')
+    ap.add_argument('--carry-over', default='',
+                    help=f'gzip file with the last good rows of each board of {", ".join(sorted(CARRY_SOURCES))}; '
+                         f'boards that fail or are not reached reuse them for up to {CARRY_MAX_DAYS} days')
     args = ap.parse_args()
     global FULL_BOARDS
     FULL_BOARDS = args.full_boards
@@ -547,13 +1123,14 @@ def main():
     dead = load_dead(args.dead_slugs) if args.dead_slugs else {}
     by_ats: Dict[str, Dict[str, Any]] = {}
     def stat(ats: str) -> Dict[str, Any]:
-        # tenants_err covers every failure; tenants_gone is the part of it that is a missing board.
+        # tenants_err covers every failure; tenants_gone is the part of it that is a missing
+        # board, tenants_carried the part filled in from an earlier run.
         return by_ats.setdefault(ats, {'tenants_ok': 0, 'tenants_err': 0, 'tenants_gone': 0,
-                                       'tenants_skipped_dead': 0, 'jobs': 0, 'errors': {}})
+                                       'tenants_skipped_dead': 0, 'tenants_carried': 0, 'jobs': 0, 'errors': {}})
     tasks = []
     for ats in args.ats.split(','):
-        if ats == 'workable':  # one feed download, not one task per board
-            tasks.append((ats, WORKABLE_FEED_SLUG)); continue
+        if ats in SINGLE_TASK:
+            tasks.append((ats, SINGLE_TASK[ats])); continue
         path = f'{args.slug_dir}/cc_{ats}_{args.suffix}.txt'
         try:
             slugs = [ln.strip() for ln in open(path) if ln.strip()]
@@ -568,16 +1145,28 @@ def main():
                 tasks.append((ats, s))
     # Longest jobs first: Workday and Rippling tenants each need many detail calls, and
     # queued last they left the pool idling on a long tail (2h fetch, 2026-09-23).
-    slow_first = {'workday': 0, 'rippling': 1, 'smartrecruiters': 2}
-    tasks.sort(key=lambda task: slow_first.get(task[0], 3))
+    slow_first = {'workday': 0, 'rippling': 1, 'smartrecruiters': 2, 'successfactors': 2, 'amazon': 2, 'apple': 2, 'meta': 2}
+    if args.carry_over: CARRY.load(args.carry_over)
+    # Within a paced source, longest-unvisited boards first (never visited ones lead), in random order within a day.
+    random.shuffle(tasks)
+    def order(task: tuple) -> tuple:
+        since = CARRY.days_since(*task) if task[0] in PACERS else 0
+        return slow_first.get(task[0], 3), float('-inf') if since is None else -since
+    tasks.sort(key=order)
+    for pacer in PACERS.values(): pacer.start(args.paced_minutes)
 
     print(f'tasks: {len(tasks)} total, workers={args.workers}', file=sys.stderr)
     failed: Dict[tuple, Exception] = {}
     jobs_total = 0
     with open(args.out, 'w') as out_f:
-        def keep(ats: str, jobs: List[JobPosting]) -> None:
+        def keep(ats: str, slug: str, jobs: List[JobPosting]) -> None:
             nonlocal jobs_total
             stat(ats)['tenants_ok'] += 1
+            if ats in CARRY_SOURCES and args.carry_over:
+                seen = {row['id'] for row in CARRY.rows(ats, slug) or []} if FULL_BOARDS and ats in DESCRIBE_ONCE else ()
+                CARRY.keep(ats, slug, jobs)
+                for jp in jobs:
+                    if jp.id in seen: jp.description_html = None
             for jp in jobs:
                 out_f.write(json.dumps(asdict(jp)) + '\n')
             jobs_total += len(jobs); stat(ats)['jobs'] += len(jobs)
@@ -585,7 +1174,7 @@ def main():
         shown: Dict[str, int] = {}
         for i, (ats, slug, jobs, err) in enumerate(run_tasks(tasks, args.workers), 1):
             if err is None:
-                keep(ats, jobs)
+                keep(ats, slug, jobs)
             else:
                 failed[(ats, slug)] = err
                 shown[ats] = shown.get(ats, 0) + 1
@@ -594,7 +1183,8 @@ def main():
                 print(f'  progress {i}/{len(tasks)} ok={i - len(failed)} err={len(failed)} jobs={jobs_total}', file=sys.stderr)
 
         # A 403 is a refusal, not a hiccup, so it is not retried.
-        retry = [task for task, err in failed.items() if not is_gone(err) and error_kind(err) != 'HTTP 403']
+        retry = [task for task, err in failed.items()
+                 if not is_gone(err) and error_kind(err) not in ('HTTP 403', 'BudgetSpent')]
         if retry and args.retry_minutes > 0:
             print(f'retry pass: {len(retry)} tenants, up to {args.retry_minutes:g} min', file=sys.stderr)
             deadline, recovered = time.monotonic() + args.retry_minutes * 60, 0
@@ -603,10 +1193,18 @@ def main():
                 if time.monotonic() > deadline: break
                 for ats, slug, jobs, err in run_tasks(retry[start:start + chunk], RETRY_WORKERS):
                     if err is None:
-                        keep(ats, jobs); del failed[(ats, slug)]; recovered += 1
+                        keep(ats, slug, jobs); del failed[(ats, slug)]; recovered += 1
                     else:
                         failed[(ats, slug)] = err
             print(f'retry pass: recovered {recovered}', file=sys.stderr)
+
+        for (ats, slug), err in failed.items():
+            if ats not in CARRY_SOURCES or not args.carry_over or is_gone(err): continue
+            if (rows := CARRY.rows(ats, slug)) is None: continue
+            for row in rows: out_f.write(json.dumps(row) + '\n')
+            jobs_total += len(rows)
+            stat(ats)['jobs'] += len(rows); stat(ats)['tenants_carried'] += 1
+    if args.carry_over: CARRY.save(args.carry_over)
 
     for (ats, _slug), err in failed.items():
         s = stat(ats)
@@ -620,6 +1218,10 @@ def main():
         with open(args.dead_slugs, 'w') as f:
             json.dump(dead, f, indent=0, sort_keys=True)
 
+    for ats, pacer in PACERS.items():
+        if ats in by_ats:
+            print(f"{ats}: {by_ats[ats]['tenants_carried']} boards carried over, {pacer.throttled} throttled "
+                  f"responses, {pacer.pauses} pauses, final rate {pacer.rate:.1f}/s", file=sys.stderr)
     ok = sum(s['tenants_ok'] for s in by_ats.values())
     print(f'\nDONE: {ok} tenants ok, {len(failed)} tenants err, {jobs_total} jobs written to {args.out}')
     print(f'{"ATS":<16}{"ok":>6}{"err":>6}{"gone":>6}{"skip":>6}{"jobs":>10}  errors')

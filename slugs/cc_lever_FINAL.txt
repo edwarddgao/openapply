@@ -429,6 +429,7 @@ biodigital
 bioenergydevco
 biointellisense
 biorender
+bis
 bisnow
 bitnami
 bitpanda
@@ -559,6 +560,7 @@ cambiumnetworks
 cambly
 campspot
 campusworksinc
+camstex
 canarytechnologies
 candlinspection
 canimmunize
@@ -1017,6 +1019,7 @@ elodiegames
 elroyair
 elty
 emburse
+emersoncollective
 emesent
 emilabs
 emilyslist
@@ -1059,6 +1062,7 @@ episci
 epm
 epoch-ai
 epsilon3
+epwealth
 eqbank
 equativ
 equiphealth
@@ -1091,6 +1095,7 @@ everlywell
 evidentid
 evisort-2
 evocalize
+evr
 evrealty-us
 evry-health
 exa-labs
@@ -1116,6 +1121,7 @@ fama
 fampay
 fanatee
 fanatics
+fantom-corporation
 farcast
 farfetch
 farmwise
@@ -1234,6 +1240,7 @@ fundrise
 funxyz
 furientis
 fuse
+futo-org
 futureof-life
 fwf
 fwgsolutions
@@ -1628,6 +1635,7 @@ jumpcloud
 juneshine
 juno
 jupe
+jupiterintel
 jushico
 justwatch
 justworkslabs
@@ -1827,6 +1835,7 @@ lulafit
 lumaai
 lumafield
 lumapictures
+lumaril-corporation
 luminary-labs
 luminarycloud
 lumiohealth.com
@@ -1980,9 +1989,11 @@ milltownpartners
 milocredit
 mindbloom
 mindtickle
+mindy
 minesense
 minted
 mirastarfcu
+mirego
 mirror
 missioncap
 missioncloud
@@ -2109,6 +2120,7 @@ nimbleai
 nimblerx
 nimbus
 ninjavan
+nio-usa
 nisum
 nithio
 nitra
@@ -2137,6 +2149,7 @@ ntdsoftware
 numeris
 nutcrackertherapeutics
 nuuds
+nuvacore
 nuvoair
 nxscale
 o-p-e-n
@@ -2566,6 +2579,7 @@ redwoodcu
 redwoodresearch
 reekon-tools
 refuel
+regal.ai
 regalvoice
 regard
 regentcraft
@@ -2673,6 +2687,7 @@ roofstacks
 roofstock
 rookcoffee
 roosterteeth
+rosaiclabs
 roserocket
 roshalimaging
 routethis
@@ -2909,6 +2924,7 @@ sphere-laboratories
 spiceai
 spin
 spinai
+spineandsportsmed
 spinwheel
 spiria
 splash-music
@@ -3338,6 +3354,7 @@ upguard
 uplift
 upmetrics
 uprightproject
+upscale-ai
 upshot.xyz
 upstox
 uptycs
@@ -3431,6 +3448,7 @@ vinted
 viome
 vipdesk
 vippetcare
+virginiagreen
 virtual-facility
 virtualitics
 virtus

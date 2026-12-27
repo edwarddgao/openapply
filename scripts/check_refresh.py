@@ -16,7 +16,8 @@ def problems(stats: dict, expected: list, max_failed: float) -> list:
         if not s or not s.get('jobs'):
             found.append(f'{source}: no jobs at all' + (f" ({top_errors(s)})" if s else ''))
             continue
-        broken = s.get('tenants_err', 0) - s.get('tenants_gone', 0)
+        # Boards filled in from an earlier run are in the data, so they are not a loss.
+        broken = s.get('tenants_err', 0) - s.get('tenants_gone', 0) - s.get('tenants_carried', 0)
         live = s.get('tenants_ok', 0) + broken
         if live and broken / live > max_failed:
             found.append(f'{source}: {broken} of {live} live tenants failed ({top_errors(s)})')
@@ -29,7 +30,8 @@ def top_errors(s: dict) -> str:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('stats')
-    ap.add_argument('--expect', default='greenhouse,lever,ashby,rippling,gem,workday,smartrecruiters,workable')
+    ap.add_argument('--expect', default='greenhouse,lever,ashby,rippling,gem,workday,smartrecruiters,workable,oracle,'
+                    'eightfold,successfactors,amazon,meta,apple,ibm,tiktok,bytedance')
     ap.add_argument('--max-failed', type=float, default=0.25, help='tolerated share of live tenants failing')
     args = ap.parse_args()
     try:
@@ -40,10 +42,10 @@ def main() -> int:
     for line in found: print(f'::error title=Incomplete dataset refresh::{line}')
     if summary := os.environ.get('GITHUB_STEP_SUMMARY'):
         with open(summary, 'a') as f:
-            f.write('\n| source | ok | failed | gone | jobs |\n|---|---|---|---|---|\n')
+            f.write('\n| source | ok | failed | gone | carried over | jobs |\n|---|---|---|---|---|---|\n')
             for source, s in sorted(stats.items()):
-                gone = s.get('tenants_gone', 0)
-                f.write(f"| {source} | {s['tenants_ok']} | {s['tenants_err'] - gone} | {gone} | {s['jobs']} |\n")
+                gone, carried = s.get('tenants_gone', 0), s.get('tenants_carried', 0)
+                f.write(f"| {source} | {s['tenants_ok']} | {s['tenants_err'] - gone - carried} | {gone} | {carried} | {s['jobs']} |\n")
     print('refresh incomplete' if found else 'refresh complete')
     return 1 if found else 0
 

@@ -33,12 +33,15 @@ jobs:
         id: d
         run: echo "date=$(date -u +%Y-%m-%d)" >> $GITHUB_OUTPUT
 
-      # Remembers boards that have been gone for a week, so they are not fetched daily.
-      - uses: actions/cache@v4
+      # Boards that have been gone for a week (not fetched daily) and the last good rows of
+      # Workday and the employer sites (reused when a run cannot reach them).
+      - uses: actions/cache/restore@v4
         with:
-          path: .cache/dead_slugs.json
-          key: dead-slugs-${{ github.run_id }}
-          restore-keys: dead-slugs-
+          path: |
+            .cache/dead_slugs.json
+            .cache/carry_over.jsonl.gz
+          key: refresh-state-${{ github.run_id }}
+          restore-keys: refresh-state-
 
       - name: fetch jobs
         # --full-boards keeps every Workday/SmartRecruiters posting rather than the
@@ -46,7 +49,16 @@ jobs:
         run: |
           mkdir -p .cache
           python oa_adapter.py --workers 64 --full-boards --out jobs.jsonl \
-            --stats refresh_stats.json --retry-minutes 40 --dead-slugs .cache/dead_slugs.json
+            --stats refresh_stats.json --retry-minutes 40 --dead-slugs .cache/dead_slugs.json \
+            --paced-minutes 250 --carry-over .cache/carry_over.jsonl.gz
+
+      # Saved here rather than by actions/cache, which skips saving when the run ends red.
+      - uses: actions/cache/save@v4
+        with:
+          path: |
+            .cache/dead_slugs.json
+            .cache/carry_over.jsonl.gz
+          key: refresh-state-${{ github.run_id }}
 
       - name: convert to parquet
         run: python scripts/jsonl_to_parquet.py jobs.jsonl data --date ${{ steps.d.outputs.date }}

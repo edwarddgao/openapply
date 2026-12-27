@@ -3,7 +3,7 @@
 An open dataset of active job postings, refreshed daily from public ATS APIs.
 
 - **Dataset:** https://huggingface.co/datasets/edwarddgao/open-apply-jobs (see HF for current row counts)
-- **Sources:** Greenhouse, Lever, Ashby, Rippling, Gem, Workday, SmartRecruiters, Workable
+- **Sources:** Greenhouse, Lever, Ashby, Rippling, Gem, Workday, SmartRecruiters, Workable, Oracle Recruiting Cloud, Eightfold, SuccessFactors, and the career sites of Amazon, Meta, Apple, IBM, TikTok and ByteDance
 - **Refresh:** raw dataset daily at 06:00 UTC via GitHub Actions
 
 ## Demo
@@ -46,6 +46,25 @@ slugs/cc_{ats}_FINAL.txt  →  oa_adapter.py  →  jobs.jsonl
 | Workday | `https://{tenant}.{dc}.myworkdayjobs.com/wday/cxs/{tenant}/{site}/jobs` |
 | SmartRecruiters | `https://api.smartrecruiters.com/v1/companies/{slug}/postings` |
 | Workable | `https://www.workable.com/boards/workable.xml` (one feed for every board) |
+| Oracle | `https://{host}/hcmRestApi/resources/latest/recruitingCEJobRequisitions` |
+| Eightfold | `https://{host}/api/pcsx/search?domain={domain}` (older sites: `/api/apply/v2/jobs`) |
+| SuccessFactors | `https://{host}/googlefeed.xml` (every job of the site in one feed) |
+| Amazon | `https://www.amazon.jobs/en/search.json` |
+| Meta | `https://www.metacareers.com/jobsearch/sitemap.xml`, then each new job page |
+| Apple | `https://jobs.apple.com/en-us/search` (JSON embedded in the page) |
+| IBM | `https://www-api.ibm.com/search/api/v2` |
+| TikTok, ByteDance | `/api/v1/public/supplier/search/job/posts` on `api.lifeattiktok.com`, `jobs.bytedance.com` |
+| iCIMS (opt-in, `--ats icims`) | `https://{portal}.icims.com/jobs/search?in_iframe=1` (HTML) |
+
+Workday and Eightfold throttle per client IP, so requests to each share one pace and a time budget
+(`--paced-minutes`). Boards visited longest ago go first; a board a run does not reach keeps
+its last good rows for up to 5 days (`--carry-over`).
+
+Google is left out because its robots.txt disallows the job results pages, and employers whose
+sites refuse the crawler (Tesla, JPMorgan and others) are left out too.
+
+iCIMS is not in the daily run yet: its adapter was written from archived pages and still needs
+a run against live portals.
 
 All are public and need no login. Boards that have been gone for a week are re-checked
 weekly instead of daily. The daily GitHub run publishes whatever it fetched, then fails if any
@@ -70,7 +89,7 @@ Records follow a subset of [schema.org JobPosting](https://schema.org/JobPosting
 | Field | Type | Notes |
 |---|---|---|
 | `id` | str | `{source}:{slug}:{native_id}` |
-| `source` | str | `greenhouse` \| `lever` \| `ashby` \| `rippling` \| `gem` \| `workday` \| `smartrecruiters` \| `workable` |
+| `source` | str | `greenhouse` \| `lever` \| `ashby` \| `rippling` \| `gem` \| `workday` \| `smartrecruiters` \| `workable` \| `oracle` \| `eightfold` \| `successfactors` \| `amazon` \| `meta` \| `apple` \| `ibm` \| `tiktok` \| `bytedance` |
 | `source_slug` | str | tenant slug on that ATS |
 | `title` | str | |
 | `apply_url` | str | canonical apply link |
