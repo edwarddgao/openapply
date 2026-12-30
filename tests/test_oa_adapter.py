@@ -148,6 +148,20 @@ class CheckRefreshTest(unittest.TestCase):
     def test_carried_over_boards_are_not_a_loss(self) -> None:
         stats = {'workday': {'tenants_ok': 30, 'tenants_err': 70, 'tenants_gone': 5, 'tenants_carried': 60, 'jobs': 9}}
         self.assertEqual(check_refresh.problems(stats, ['workday'], 0.25), [])
+        # Carried boards still count as live: 20 of 95 missing, not 20 of 35.
+        stats['workday'].update(tenants_ok=15, tenants_err=85, tenants_carried=60)
+        self.assertEqual(check_refresh.problems(stats, ['workday'], 0.25), [])
+
+    def test_known_missing_sources_only_warn(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 's'
+            path.write_text(json.dumps({'lever': {'tenants_ok': 1, 'jobs': 1}}))
+            for expect, code in (('lever,rippling', 0), ('lever,rippling,gem', 1)):
+                argv = ['check_refresh.py', str(path), '--expect', expect, '--warn-only', 'rippling']
+                with mock.patch('sys.argv', argv), mock.patch.dict('os.environ', {'GITHUB_STEP_SUMMARY': ''}), \
+                        contextlib.redirect_stdout(io.StringIO()) as out:
+                    self.assertEqual(check_refresh.main(), code)
+                self.assertIn('::warning title=Incomplete dataset refresh::rippling', out.getvalue())
 
 
 class PacerTest(unittest.TestCase):

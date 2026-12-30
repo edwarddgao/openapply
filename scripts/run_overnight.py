@@ -557,8 +557,8 @@ class OvernightRun:
         fallbacks = []
         for source, counts in sorted(stats.items()):
             # Boards that no longer exist, or kept recent rows, are not a failed refresh.
-            errors = counts.get('tenants_err', 0) - counts.get('tenants_gone', 0) - counts.get('tenants_carried', 0)
-            total = counts.get('tenants_ok', 0) + errors
+            total = counts.get('tenants_ok', 0) + counts.get('tenants_err', 0) - counts.get('tenants_gone', 0)
+            errors = total - counts.get('tenants_ok', 0) - counts.get('tenants_carried', 0)
             if not total or errors / total <= SOURCE_FAILURE_RATIO:
                 continue
             previous = good_previous_partition(data, source, self.date)
