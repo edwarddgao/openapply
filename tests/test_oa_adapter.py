@@ -247,13 +247,24 @@ class OracleTest(unittest.TestCase):
             last = [{'Id': '200', 'Title': 'Last', 'PostedDate': '2020-01-01'}]
             return {'items': [{'TotalJobsCount': 201, 'requisitionList': first if 'offset=0,' in url else last}]}
 
-        with mock.patch.object(oa_adapter, 'http_json', fetch):
+        with mock.patch.object(oa_adapter, 'http_json', fetch), mock.patch.object(oa_adapter, 'FULL_BOARDS', True):
             jobs = oa_adapter.fetch_oracle('x.fa.us2.oraclecloud.com/CX_1')
         self.assertEqual((len(jobs), len(urls)), (201, 3))
         self.assertEqual((jobs[0].id, jobs[0].remote, jobs[0].description_html), ('oracle:x.fa.us2.oraclecloud.com:0', True, '<p>d</p>'))
         self.assertEqual(jobs[0].locations, ['Austin, TX, United States', 'Reno, NV, United States'])
         self.assertTrue(jobs[0].apply_url.endswith('/sites/CX_1/job/0'))
         self.assertIsNone(jobs[1].description_html)
+
+    def test_nightly_fetch_keeps_only_recent_role_like_jobs_with_descriptions(self) -> None:
+        now = oa_adapter.datetime.now(oa_adapter.timezone.utc).date()
+        day = lambda n: (now - oa_adapter.timedelta(days=n)).isoformat()
+        listed = [{'Id': '1', 'Title': 'Software Engineer', 'PostedDate': day(20)},
+                  {'Id': '2', 'Title': 'Cashier', 'PostedDate': day(1)},
+                  {'Id': '3', 'Title': 'Software Engineer', 'PostedDate': day(90)}]
+        with mock.patch.object(oa_adapter, 'http_json', lambda url, timeout=0: {'items': [
+                {'ExternalDescriptionStr': 'd'} if 'RequisitionDetails' in url else {'TotalJobsCount': 3, 'requisitionList': listed}]}):
+            jobs = oa_adapter.fetch_oracle('x.fa.us2.oraclecloud.com/CX_1')
+        self.assertEqual([(job.id.split(':')[-1], job.description_html) for job in jobs], [('1', 'd')])
 
 
 class IcimsTest(unittest.TestCase):

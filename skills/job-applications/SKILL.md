@@ -282,6 +282,27 @@ Mechanics: Workday dropdowns are buttons that open a listbox; click the button, 
 - "You have already applied for this job" → **Submitted** (already applied), with that text.
 - Assessments, video interviews, or a required cover letter with no policy answer → **Needs input** with the exact requirement.
 
+## Oracle Recruiting Notes
+
+- Postings are `<host>.oraclecloud.com/hcmUI/CandidateExperience/.../job/<id>`. No account or password: **Apply** asks for the profile email and acceptance of the terms, then usually emails a 6-digit code.
+- When the page asks for the code, run `python3 scripts/gmail_imap.py oracle-code --wait 120` in the foreground (Bash timeout over 120s) and type the returned `code`. Check that `from`/`subject` name this employer. On exit 1, use the page's resend option once and run it again; if that also fails return **Blocked - oracle_code_missing**.
+- Leave marketing and job-alert opt-ins unchecked. The e-signature is the applicant's legal name.
+- Success is a thank-you / "application submitted" page. If the site says the applicant already applied, report **Submitted** (already applied).
+
+## Meta Notes
+
+- `metacareers.com` applications are one page and need no account; do not sign in or sign up. Skip the AI assistant panel.
+
+## Amazon, Microsoft and Apple Notes
+
+The user signed in to these careers sites in Chrome (2026-12-30), and the browser session carries that login.
+
+- Use the existing session only. If a sign-in, password, passkey or one-time-code page appears, return **Blocked - not_signed_in: <site>**. Never sign in, create an account, use a "Sign in with ..." button, or sign out.
+- Fill what the application asks for, including contact, resume and work history stored on the candidate profile. Change no account settings (email, password, security, alerts, marketing).
+- Upload the profile resume even if an older one is on file, and correct any prefilled value that disagrees with the applicant profile or resume.
+- Answer years-of-experience and prior-employment questions exactly as the resume supports. The resume lists earlier Amazon experience, so "have you worked at Amazon" is not automatically No.
+- Apply to this one role only; skip suggested roles. If the site says the applicant already applied, report **Submitted** (already applied). If it reports an application limit, return **Blocked - application_limit** with its wording.
+
 ## Workable Notes
 
 - Postings are `apply.workable.com/j/<shortcode>`; the form is at `/j/<shortcode>/apply` (or the **Apply for this job** tab). No candidate account is needed; do not create one.

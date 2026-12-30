@@ -66,6 +66,17 @@ class RoleTitleTest(unittest.TestCase):
             self.assertFalse(shortlist.SALES_TITLE_RE.search(title) or shortlist.PRODUCT_MANAGEMENT_TITLE_RE.search(title), title)
 
 
+class UndatedJobTest(unittest.TestCase):
+    def test_missing_date_only_removes_jobs_from_sites_that_publish_dates(self) -> None:
+        def reasons(source: str) -> list[str]:
+            row = {'id': f'{source}:x:1', 'source': source, 'source_slug': 'x', 'title': 'Software Engineer',
+                   'locations': ['San Jose, California, United States of America'], 'description_html': 'Build things.'}
+            job = shortlist.normalize(row, shortlist.date(2026, 12, 30))
+            return shortlist.removal_reasons(job, set(), 365)
+        self.assertEqual(reasons('tiktok'), [])
+        self.assertEqual(reasons('greenhouse'), ['missing-posted-at'])
+
+
 class JevScreenTest(unittest.TestCase):
     def row(self, bucket: str, title: str) -> dict:
         return {'seniority_bucket': bucket, 'title': title, 'department': '', '_full_text': title}

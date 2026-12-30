@@ -4,6 +4,12 @@ OpenApply runs overnight as a macOS LaunchAgent. It does not use a hosted agent
 automation and does not create remote tasks. The scheduled process launches the
 existing external `claude -p` application agents directly, on Haiku 5.5.
 
+
+The nightly run applies through Greenhouse, Lever, Ashby, Rippling, Gem, Workday, SmartRecruiters,
+Workable, Oracle Recruiting (at most 10 a night) and Meta (at most 2). Change the caps with
+`--source-cap`. Amazon, Apple and Microsoft are not included: they need a login, and Chrome drops
+those sites' logins from the profile copy the agents use.
+
 ## Nightly workflow
 
 At 03:00 local time, `com.openapply.overnight`:

@@ -551,6 +551,7 @@ ORACLE_PAGE = 200
 ORACLE_LIST_CAP = 10000   # offsets from 10000 on come back empty
 # Some employers re-date every posting daily (one retailer: 91k), so "recent" needs a bound.
 ORACLE_DETAIL_CAP = 500
+ORACLE_MAX_AGE = 30
 
 def fetch_oracle(slug: str) -> List[JobPosting]:
     host, site = slug.split('/')
@@ -564,9 +565,12 @@ def fetch_oracle(slug: str) -> List[JobPosting]:
         postings.update((str(p['Id']), p) for p in page.get('requisitionList') or [] if p.get('Id'))
         if offset + ORACLE_PAGE >= (page.get('TotalJobsCount') or 0): break
 
+    if not FULL_BOARDS:   # the shortlist judges roles by their description, so read each candidate's
+        postings = {i: p for i, p in postings.items() if _workday_role_like(p.get('Title') or '')}
     today = datetime.now(timezone.utc).date()
-    recent = (today - timedelta(days=FULL_BOARDS_DETAIL_DAYS)).isoformat()
+    recent = (today - timedelta(days=FULL_BOARDS_DETAIL_DAYS if FULL_BOARDS else ORACLE_MAX_AGE)).isoformat()
     wanted = [i for i, p in postings.items() if (p.get('PostedDate') or '') >= recent][:ORACLE_DETAIL_CAP]
+    if not FULL_BOARDS: postings = {i: postings[i] for i in wanted}
 
     def detail(job_id):
         try:
@@ -922,7 +926,9 @@ def fetch_ibm(slug: str = 'ibm') -> List[JobPosting]:
             j = hit['_source']
             job_id = re.search(r'jobId=(\d+)', j.get('url') or '')
             if not job_id: continue
-            place = j.get('field_keyword_19')
+            # "AHMEDABAD, IN" is India; spelled out so it cannot read as Indiana.
+            city, comma, country = (j.get('field_keyword_19') or '').rpartition(', ')
+            place = f'{city}{comma}{_country_name(country)}'
             out[job_id.group(1)] = JobPosting(
                 id=f'ibm:ibm:{job_id.group(1)}', source='ibm', source_slug=slug,
                 title=j.get('title') or '', apply_url=j['url'], description_html=j.get('body'),

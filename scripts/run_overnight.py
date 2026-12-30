@@ -51,10 +51,11 @@ AGGREGATOR_EXCLUDES = ('jobgether',)
 # Tenant slug lists the weekly GitHub harvest (.github/workflows/harvest.yml)
 # commits to origin/main. This checkout never pulled them, so the 2026-08-31
 # refresh (+203 slugs) went unscraped locally for two weeks.
-BOARD_SOURCES = ('greenhouse', 'lever', 'ashby', 'rippling', 'gem', 'workday', 'smartrecruiters')
+BOARD_SOURCES = ('greenhouse', 'lever', 'ashby', 'rippling', 'gem', 'workday', 'smartrecruiters', 'oracle')
 SLUG_FILES = tuple(f'cc_{ats}_FINAL.txt' for ats in BOARD_SOURCES)
-# Only sources the application agents can fill in. The published dataset has more (Oracle).
-APPLY_SOURCES = (*BOARD_SOURCES, 'workable')
+# Only sources the application agents can fill in. The published dataset has more (Amazon,
+# Apple and Microsoft need a login that does not survive the Chrome profile copy).
+APPLY_SOURCES = (*BOARD_SOURCES, 'workable', 'meta')
 SLUG_REMOTE_REF = 'origin/main'
 # Gmail reads go through IMAP with a keychain app password (scripts/gmail_imap.py).
 # The old `gws` OAuth path handed out 7-day refresh tokens - the consent screen is
@@ -801,7 +802,8 @@ def parse_args() -> argparse.Namespace:
                         help='local HH:MM (next occurrence) by which applying is over; empty disables')
     # No Workday cap: --stop-at bounds the night and Workday (~9 min/role) sorts last,
     # so it only fills time the faster ATSs leave over.
-    parser.add_argument('--source-cap', default='workable=50',
+    # Oracle and Meta are new to the nightly run (2026-12-30, one pilot each), hence small.
+    parser.add_argument('--source-cap', default='workable=50,oracle=10,meta=2',
                         help='per-run caps for slow ATSs, name=N; an unlisted ATS is uncapped')
     # Serial runs took 6-9 h of applying (2026-09-27..10-09), finishing 12:00-16:30
     # from a 05:00 start. Each worker drives its own profile-backed Chrome.

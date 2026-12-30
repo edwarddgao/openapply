@@ -238,6 +238,56 @@ def cmd_security_code(args: argparse.Namespace) -> int:
     return 1
 
 
+# Oracle Recruiting mail comes from each employer's own address, so match its wording:
+# "BNY Careers - Confirm Your Identity", "Take action to confirm your identity".
+ORACLE_CODE_RE = re.compile(r'(?:pass\s?code|code)\b[^0-9]{0,80}\b(\d{6})\b', re.I)
+
+
+def search_oracle_codes(client: imaplib.IMAP4_SSL, within_minutes: int) -> list[dict[str, Any]]:
+    client.select(MAILBOX, readonly=True)
+    status, data = client.search(None, 'X-GM-RAW', '"subject:(confirm your identity) newer_than:1d"')
+    if status != 'OK' or not data or not data[0]:
+        return []
+    results = []
+    for uid in data[0].split()[-10:]:
+        status, fetched = client.fetch(uid, '(BODY.PEEK[])')
+        if status != 'OK' or not fetched or not isinstance(fetched[0], tuple):
+            continue
+        message = email.message_from_bytes(fetched[0][1])
+        received = email.utils.parsedate_to_datetime(message.get('Date', ''))
+        if received.timestamp() < time.time() - within_minutes * 60:
+            continue
+        code = ORACLE_CODE_RE.search(' '.join(message_text(message).split()))
+        if code:
+            results.append({
+                'code': code.group(1),
+                'from': str(make_header(decode_header(message.get('From', '')))),
+                'subject': str(make_header(decode_header(message.get('Subject', '')))),
+                'received': received.isoformat(),
+            })
+    return sorted(results, key=lambda row: row['received'], reverse=True)
+
+
+def cmd_oracle_code(args: argparse.Namespace) -> int:
+    client = connect(args.address or profile_address())
+    try:
+        deadline = time.time() + args.wait
+        while True:
+            if matches := search_oracle_codes(client, args.within_minutes):
+                print(json.dumps(matches[0], indent=2))
+                return 0
+            if time.time() >= deadline:
+                break
+            time.sleep(args.poll_interval)
+    finally:
+        try:
+            client.logout()
+        except (imaplib.IMAP4.error, OSError):
+            pass
+    print(json.dumps({'error': 'no Oracle identity code found', 'waited_seconds': args.wait}, indent=2))
+    return 1
+
+
 # Workday candidate-account mail: "Verify your candidate account" carries
 # {tenant}.wdN.myworkdayjobs.com/{site}/activate/<token>/ and "Reset your password
 # for your candidate account" carries .../passwordreset/<token>/. Senders vary by
@@ -339,6 +389,13 @@ def main() -> int:
     code.add_argument('--within-minutes', type=int, default=15,
                       help='ignore codes older than this (default 15)')
     code.set_defaults(func=cmd_security_code)
+
+    oracle = sub.add_parser('oracle-code', help='fetch the 6-digit code an Oracle Recruiting application emails')
+    oracle.add_argument('--wait', type=int, default=120, help='seconds to keep polling (default 120)')
+    oracle.add_argument('--poll-interval', type=int, default=5)
+    oracle.add_argument('--within-minutes', type=int, default=5,
+                        help='ignore codes older than this (default 5)')
+    oracle.set_defaults(func=cmd_oracle_code)
 
     link = sub.add_parser('workday-link', help='fetch a Workday account activation or password-reset link')
     link.add_argument('--tenant', required=True, help='Workday tenant, the first label of {tenant}.wdN.myworkdayjobs.com')

@@ -98,6 +98,10 @@ class BrokerTest(unittest.TestCase):
         greenhouse = self.sandbox('greenhouse:acme:1', 'https://boards.greenhouse.io/acme')
         self.refused(greenhouse, 'workday-link', '--tenant', 'acme', tool='gmail_imap')
         self.refused(greenhouse, 'security-code', tool='gmail_imap')
+        self.refused(greenhouse, 'oracle-code', tool='gmail_imap')
+        oracle = self.sandbox('oracle:x.oraclecloud.com:1', 'https://x.oraclecloud.com/job/1')
+        self.refused(oracle, 'security-code', '--company', 'Acme', tool='gmail_imap')
+        self.refused(oracle, 'oracle-code', '--address', 'x', tool='gmail_imap')
 
     def test_compose_cannot_be_pointed_at_other_files(self) -> None:
         self.refused(self.sandbox(), '--question', 'q', '--profile', '/etc/passwd', tool='compose_answer')

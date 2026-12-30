@@ -698,6 +698,8 @@ RECRUITER_AGGREGATOR_SLUGS = frozenset({
 })
 
 
+UNDATED_SOURCES = {'tiktok', 'bytedance', 'successfactors'}
+
 def removal_reasons(job: dict[str, Any], excluded_role_types: set[str], backlog_days: int) -> list[str]:
     reasons = []
     title = job['title']
@@ -749,7 +751,8 @@ def removal_reasons(job: dict[str, Any], excluded_role_types: set[str], backlog_
     if job['senior_evidence_type'] in SENIOR_DESCRIPTION_TYPES:
         reasons.append('senior-description')
     if job['age_days'] == '':
-        reasons.append('missing-posted-at')
+        # These sites publish no date but list only open jobs, so a missing one says nothing.
+        if job['source'] not in UNDATED_SOURCES: reasons.append('missing-posted-at')
     elif int(job['age_days']) > backlog_days:
         reasons.append(f'stale>{backlog_days}d')
     return reasons
@@ -914,7 +917,7 @@ def main() -> None:
             job['remove_reasons'] = ';'.join(reasons)
             removed.append(job)
             continue
-        age = int(job['age_days'])
+        age = int(job['age_days'] or 0)   # an undated open job counts as fresh
         if age <= args.fresh_days:
             job['remove_reasons'] = ''
             fresh.append(job)
