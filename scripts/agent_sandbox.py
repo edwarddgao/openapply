@@ -375,10 +375,11 @@ class RoleSandbox:
             raise Refused('Gmail is unavailable this run')
         command, rest = (argv[0], argv[1:]) if argv else ('', [])
         script = [sys.executable, str(self.repo / 'scripts' / 'gmail_imap.py'), command]
-        oracle = self.row.get('id', '').startswith('oracle:')
-        if command == 'oracle-code' and oracle:
+        ats = self.row.get('id', '').split(':')[0]
+        emails_code = ats in ('oracle', 'eightfold')
+        if emails_code and command == f'{ats}-code':
             options = self._options(rest, {'--wait'})
-        elif command == 'security-code' and not self.workday and not oracle:
+        elif command == 'security-code' and not self.workday and not emails_code:
             options = self._options(rest, {'--company', '--wait'})
             if not options.get('--company', '').strip():
                 raise Refused('security-code needs --company')

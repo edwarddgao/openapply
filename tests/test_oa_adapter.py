@@ -312,11 +312,28 @@ class EmployerSiteTest(unittest.TestCase):
                 raise urllib.error.HTTPError(url, 403, 'Forbidden', {}, io.BytesIO(b'{"message": "PCSX is not enabled"}'))
             return {'count': 11, 'positions': pages[int(url.split('start=')[1].split('&')[0])]}
 
-        with mock.patch.object(oa_adapter, 'http_json', fetch):
+        with mock.patch.object(oa_adapter, 'http_json', fetch), mock.patch.object(oa_adapter, 'FULL_BOARDS', True):
             jobs = oa_adapter.fetch_eightfold('x.eightfold.ai/x.com')
         self.assertEqual(len(jobs), 11)
         self.assertEqual((jobs[10].remote, jobs[10].locations, jobs[10].apply_url),
                          (True, ['Remote'], 'https://jobs.x.com/careers/job/10'))
+
+    def test_eightfold_nightly_fetch_stops_at_old_jobs_and_reads_candidates(self) -> None:
+        now = oa_adapter.time.time()
+        job = lambda n, name, days: {'id': n, 'name': name, 'postedTs': now - days * 86400}
+        pages = {0: [job(1, 'Software Engineer', 1), job(2, 'Barista', 1)], 2: [job(3, 'Software Engineer', 60)],
+                 3: [job(4, 'Software Engineer', 61)]}
+        asked: list[str] = []
+
+        def fetch(url: str, timeout: int = 0) -> dict:
+            asked.append(url)
+            if 'position_details' in url: return {'data': {'jobDescription': 'd'}}
+            return {'data': {'count': 4, 'positions': pages[int(url.split('start=')[1].split('&')[0])]}}
+
+        with mock.patch.object(oa_adapter, 'http_json', fetch):
+            jobs = oa_adapter.fetch_eightfold('x.eightfold.ai/x.com')
+        self.assertEqual([(j.title, j.description_html) for j in jobs], [('Software Engineer', 'd')])
+        self.assertEqual(len(asked), 3)
 
     def test_eightfold_block_stops_the_source(self) -> None:
         blocked = urllib.error.HTTPError('u', 403, 'Forbidden', {}, io.BytesIO(b'<!DOCTYPE HTML>'))

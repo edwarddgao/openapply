@@ -695,6 +695,7 @@ def fetch_icims(slug: str) -> List[JobPosting]:
 # 403 and use the older v2 endpoint. Both give 10 jobs a page whatever is asked for.
 EIGHTFOLD_PAGE = 10
 EIGHTFOLD_DETAIL_CAP = 100
+EIGHTFOLD_MAX_AGE = 30
 # CloudFront blocks an address across every employer after roughly 500 requests in 7 minutes
 # (2026-12-27), hence the slow Pacer, and the cap on the few employers with more jobs.
 EIGHTFOLD_LIST_CAP = 3000
@@ -720,17 +721,21 @@ def fetch_eightfold(slug: str) -> List[JobPosting]:
         if e.code != 403: raise
         api = 'apply/v2/jobs'
         page = listing(api, 0)
+    posted = lambda p: p.get('postedTs') or p.get('t_create') or 0
+    oldest = time.time() - (FULL_BOARDS_DETAIL_DAYS if FULL_BOARDS else EIGHTFOLD_MAX_AGE) * 86400
     postings: Dict[str, dict] = {}
     start = 0
     while page.get('positions'):
         postings.update((str(p['id']), p) for p in page['positions'])
         start += len(page['positions'])
         if start >= min(page.get('count') or 0, EIGHTFOLD_LIST_CAP): break
+        if not FULL_BOARDS and all(posted(p) < oldest for p in page['positions']): break   # newest first
         page = listing(api, start)
 
-    cutoff = time.time() - FULL_BOARDS_DETAIL_DAYS * 86400
-    posted = lambda p: p.get('postedTs') or p.get('t_create') or 0
-    wanted = [i for i, p in postings.items() if posted(p) >= cutoff][:EIGHTFOLD_DETAIL_CAP]
+    if not FULL_BOARDS:   # the shortlist judges roles by their description, so read each candidate's
+        postings = {i: p for i, p in postings.items() if posted(p) >= oldest and _workday_role_like(p.get('name') or '')}
+    wanted = [i for i, p in postings.items() if posted(p) >= oldest][:EIGHTFOLD_DETAIL_CAP]
+    if not FULL_BOARDS: postings = {i: postings[i] for i in wanted}
     def detail(job_id: str) -> Optional[str]:
         try:
             if api == 'pcsx/search':
@@ -1118,6 +1123,7 @@ def main():
     ap.add_argument('--full-boards', action='store_true',
                     help='keep every Workday/SmartRecruiters posting (for the published dataset); '
                          'details only for postings from the last FULL_BOARDS_DETAIL_DAYS days')
+    ap.add_argument('--skip-slugs', default='', help='boards to leave out, as comma-separated ats:slug')
     ap.add_argument('--retry-minutes', type=float, default=20,
                     help='time budget for a second, slower pass over tenants that failed for a '
                          'reason other than a missing board (0 disables)')
@@ -1143,6 +1149,7 @@ def main():
         # board, tenants_carried the part filled in from an earlier run.
         return by_ats.setdefault(ats, {'tenants_ok': 0, 'tenants_err': 0, 'tenants_gone': 0,
                                        'tenants_skipped_dead': 0, 'tenants_carried': 0, 'jobs': 0, 'errors': {}})
+    skipped = set(args.skip_slugs.split(','))
     tasks = []
     for ats in args.ats.split(','):
         if ats in SINGLE_TASK:
@@ -1155,6 +1162,7 @@ def main():
         if args.limit: slugs = slugs[:args.limit]
         for s in slugs:
             key = f'{ats}:{s}'
+            if key in skipped: continue
             if skip_dead(dead.get(key, 0)):
                 dead[key] += 1; stat(ats)['tenants_skipped_dead'] += 1
             else:

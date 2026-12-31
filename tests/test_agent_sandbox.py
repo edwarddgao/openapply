@@ -102,6 +102,7 @@ class BrokerTest(unittest.TestCase):
         oracle = self.sandbox('oracle:x.oraclecloud.com:1', 'https://x.oraclecloud.com/job/1')
         self.refused(oracle, 'security-code', '--company', 'Acme', tool='gmail_imap')
         self.refused(oracle, 'oracle-code', '--address', 'x', tool='gmail_imap')
+        self.refused(oracle, 'eightfold-code', tool='gmail_imap')
 
     def test_compose_cannot_be_pointed_at_other_files(self) -> None:
         self.refused(self.sandbox(), '--question', 'q', '--profile', '/etc/passwd', tool='compose_answer')

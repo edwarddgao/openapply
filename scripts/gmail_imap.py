@@ -128,7 +128,8 @@ def message_text(message: Message) -> str:
             html.append(decoded_text(part))
     if plain:
         return '\n'.join(plain)
-    stripped = re.sub(r'<[^>]+>', ' ', '\n'.join(html))
+    markup = re.sub(r'(?is)<(style|script)\b.*?</\1>', ' ', '\n'.join(html))
+    stripped = re.sub(r'<[^>]+>', ' ', markup)
     return unescape(quopri.decodestring(stripped.encode()).decode('utf-8', 'replace'))
 
 
@@ -240,12 +241,15 @@ def cmd_security_code(args: argparse.Namespace) -> int:
 
 # Oracle Recruiting mail comes from each employer's own address, so match its wording:
 # "BNY Careers - Confirm Your Identity", "Take action to confirm your identity".
-ORACLE_CODE_RE = re.compile(r'(?:pass\s?code|code)\b[^0-9]{0,80}\b(\d{6})\b', re.I)
+# Eightfold sends every employer's code from one address: "Verify your email".
+IDENTITY_QUERIES = {'oracle': 'subject:(confirm your identity)',
+                    'eightfold': 'from:confirm@eightfold.ai subject:(verify your email)'}
+IDENTITY_CODE_RE = re.compile(r'(?:pass\s?code|code)\b[^0-9]{0,80}\b(\d{6})\b', re.I)
 
 
-def search_oracle_codes(client: imaplib.IMAP4_SSL, within_minutes: int) -> list[dict[str, Any]]:
+def search_identity_codes(client: imaplib.IMAP4_SSL, ats: str, within_minutes: int) -> list[dict[str, Any]]:
     client.select(MAILBOX, readonly=True)
-    status, data = client.search(None, 'X-GM-RAW', '"subject:(confirm your identity) newer_than:1d"')
+    status, data = client.search(None, 'X-GM-RAW', f'"{IDENTITY_QUERIES[ats]} newer_than:1d"')
     if status != 'OK' or not data or not data[0]:
         return []
     results = []
@@ -257,7 +261,7 @@ def search_oracle_codes(client: imaplib.IMAP4_SSL, within_minutes: int) -> list[
         received = email.utils.parsedate_to_datetime(message.get('Date', ''))
         if received.timestamp() < time.time() - within_minutes * 60:
             continue
-        code = ORACLE_CODE_RE.search(' '.join(message_text(message).split()))
+        code = IDENTITY_CODE_RE.search(' '.join(message_text(message).split()))
         if code:
             results.append({
                 'code': code.group(1),
@@ -268,12 +272,12 @@ def search_oracle_codes(client: imaplib.IMAP4_SSL, within_minutes: int) -> list[
     return sorted(results, key=lambda row: row['received'], reverse=True)
 
 
-def cmd_oracle_code(args: argparse.Namespace) -> int:
+def cmd_identity_code(args: argparse.Namespace) -> int:
     client = connect(args.address or profile_address())
     try:
         deadline = time.time() + args.wait
         while True:
-            if matches := search_oracle_codes(client, args.within_minutes):
+            if matches := search_identity_codes(client, args.ats, args.within_minutes):
                 print(json.dumps(matches[0], indent=2))
                 return 0
             if time.time() >= deadline:
@@ -284,7 +288,7 @@ def cmd_oracle_code(args: argparse.Namespace) -> int:
             client.logout()
         except (imaplib.IMAP4.error, OSError):
             pass
-    print(json.dumps({'error': 'no Oracle identity code found', 'waited_seconds': args.wait}, indent=2))
+    print(json.dumps({'error': f'no {args.ats} identity code found', 'waited_seconds': args.wait}, indent=2))
     return 1
 
 
@@ -390,12 +394,13 @@ def main() -> int:
                       help='ignore codes older than this (default 15)')
     code.set_defaults(func=cmd_security_code)
 
-    oracle = sub.add_parser('oracle-code', help='fetch the 6-digit code an Oracle Recruiting application emails')
-    oracle.add_argument('--wait', type=int, default=120, help='seconds to keep polling (default 120)')
-    oracle.add_argument('--poll-interval', type=int, default=5)
-    oracle.add_argument('--within-minutes', type=int, default=5,
-                        help='ignore codes older than this (default 5)')
-    oracle.set_defaults(func=cmd_oracle_code)
+    for ats in IDENTITY_QUERIES:
+        identity = sub.add_parser(f'{ats}-code', help=f'fetch the 6-digit code an {ats.title()} application emails')
+        identity.add_argument('--wait', type=int, default=120, help='seconds to keep polling (default 120)')
+        identity.add_argument('--poll-interval', type=int, default=5)
+        identity.add_argument('--within-minutes', type=int, default=5,
+                              help='ignore codes older than this (default 5)')
+        identity.set_defaults(func=cmd_identity_code, ats=ats)
 
     link = sub.add_parser('workday-link', help='fetch a Workday account activation or password-reset link')
     link.add_argument('--tenant', required=True, help='Workday tenant, the first label of {tenant}.wdN.myworkdayjobs.com')

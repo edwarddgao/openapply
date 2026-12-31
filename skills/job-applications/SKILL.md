@@ -303,6 +303,15 @@ The user signed in to these careers sites in Chrome (2026-12-30), and the browse
 - Answer years-of-experience and prior-employment questions exactly as the resume supports. The resume lists earlier Amazon experience, so "have you worked at Amazon" is not automatically No.
 - Apply to this one role only; skip suggested roles. If the site says the applicant already applied, report **Submitted** (already applied). If it reports an application limit, return **Blocked - application_limit** with its wording.
 
+## Eightfold Notes
+
+- One-page form at `/careers/apply?pid=<id>&domain=<employer>`. Upload the resume first: a **Candidate Privacy** dialog then opens, and the file only registers after **I Acknowledge** (Netflix, 2026-12-30). A file count of 0 on the input is normal; check that the Resume section shows the filename.
+- A signed-in profile may already hold an **old** resume (Qualcomm shows `Edward_Gao_resume.pdf`; the current file is all lower case). Replace it with the profile resume every time, and confirm the section then shows exactly that filename.
+- Answers saved from earlier applications come prefilled. Compare each with the applicant profile: for gender, race, veteran and disability pick the decline option wherever the list has one, and in the final line name any that has none.
+- The upload prefills contact fields from the resume. Fix the city, which it can take from an old job.
+- Its dropdowns do not filter as you type: open one, click the option itself, and read the value back.
+- Some employers (Qualcomm) ask for the profile email and send a 6-digit code before showing the form; the user is fine with that (2026-12-30). Run `python3 scripts/gmail_imap.py eightfold-code --wait 120` in the foreground (Bash timeout over 120s), check that `from` names this employer, and type the `code`. On exit 1 resend once and retry, then return **Blocked - eightfold_code_missing**. A page that wants a password instead: **Blocked - not_signed_in**.
+
 ## Workable Notes
 
 - Postings are `apply.workable.com/j/<shortcode>`; the form is at `/j/<shortcode>/apply` (or the **Apply for this job** tab). No candidate account is needed; do not create one.

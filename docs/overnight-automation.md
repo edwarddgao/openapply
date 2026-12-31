@@ -6,7 +6,7 @@ existing external `claude -p` application agents directly, on Haiku 5.5.
 
 
 The nightly run applies through Greenhouse, Lever, Ashby, Rippling, Gem, Workday, SmartRecruiters,
-Workable, Oracle Recruiting (at most 10 a night) and Meta (at most 2). Change the caps with
+Workable, Oracle Recruiting (at most 10 a night), Eightfold (at most 10) and Meta (at most 2). Change the caps with
 `--source-cap`. Amazon, Apple and Microsoft are not included: they need a login, and Chrome drops
 those sites' logins from the profile copy the agents use.
 
